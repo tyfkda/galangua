@@ -90,7 +90,7 @@ pub fn set_enemy_damage(
     game_info: &mut GameInfo,
     world: &mut SubWorld,
     commands: &mut CommandBuffer,
-) {
+) -> bool {
     let point = match enemy_type {
         EnemyType::Owl => {
             let (mut subworld1, mut subworld2) = world.split::<&mut Owl>();
@@ -125,6 +125,9 @@ pub fn set_enemy_damage(
 
         game_info.add_score(point, sound_queue);
         game_info.decrement_alive_enemy();
+        true
+    } else {
+        false
     }
 }
 

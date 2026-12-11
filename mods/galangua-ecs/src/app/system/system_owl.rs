@@ -395,6 +395,9 @@ pub fn set_owl_damage(
     world: &mut SubWorld,
     commands: &mut CommandBuffer,
 ) -> u32 {
+    if owl.life == 0 {
+        return 0;
+    }
     if owl.life > power {
         sound_queue.push_play_se(CH_BOMB, SE_DAMAGE);
         owl.life -= power;
@@ -705,7 +708,7 @@ fn break_tractor_beam(tractor_beam: &mut TractorBeam, world: &mut SubWorld, comm
 
     match tractor_beam.state {
         Capturing => {
-            let player_entity = tractor_beam.capturing_player.unwrap();
+            let player_entity = tractor_beam.capturing_player.take().unwrap();
             let player = <&mut Player>::query().get_mut(world, player_entity).unwrap();
             escape_player_from_tractor_beam(player);
         }

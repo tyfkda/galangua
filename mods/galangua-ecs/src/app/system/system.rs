@@ -329,11 +329,18 @@ pub fn coll_check_myshot_enemy(
         }
     }
 
+    let mut destroyed: Vec<Entity> = Vec::new();
     for (enemy_entity, player_entity) in colls {
+        if destroyed.contains(&enemy_entity) {
+            continue;
+        }
         let enemy_type = <&Enemy>::query().get(world, enemy_entity).unwrap().enemy_type;
-        set_enemy_damage(
+        if set_enemy_damage(
             enemy_type, enemy_entity, 1, player_entity, star_manager, attack_manager, eneshot_spawner,
-            sound_queue, game_info, world, commands);
+            sound_queue, game_info, world, commands)
+        {
+            destroyed.push(enemy_entity);
+        }
     }
 }
 
