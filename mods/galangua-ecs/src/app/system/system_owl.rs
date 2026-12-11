@@ -437,28 +437,38 @@ pub fn set_owl_damage(
             }
         }
 
+        let mut recaptured = false;
         let keep_alive_as_ghost = {
             let (mut subworld1, mut subworld2) = world.split::<&mut Troops>();
             if let Ok(troops) = <&mut Troops>::query().get_mut(&mut subworld1, entity) {
                 let fi = <&Enemy>::query().get(&subworld2, entity).unwrap().formation_index;
                 let cap_fi = FormationIndex(fi.0, fi.1 - 1);
-                if let Some(slot) = troops.members.iter_mut().filter(|x| x.is_some()).find(|troop| {
-                    if let Ok(enemy) = <&mut Enemy>::query().get_mut(&mut subworld2, troop.as_ref().unwrap().entity) {
-                        enemy.formation_index == cap_fi
-                    } else {
-                        false
+                for slot in troops.members.iter_mut() {
+                    if let Some(troop) = slot {
+                        if let Ok(enemy) = <&mut Enemy>::query().get_mut(&mut subworld2, troop.entity) {
+                            if enemy.formation_index == cap_fi {
+                                let troop_entity = troop.entity;
+                                start_recapturing(troop_entity, player_entity, attack_manager, sound_queue, game_info, &subworld2, commands);
+                                *slot = None;
+                                recaptured = true;
+                            }
+                        } else {
+                            // Clear destroyed troop slot.
+                            *slot = None;
+                        }
                     }
-                }) {
-                    let troop_entity = &slot.as_ref().unwrap().entity;
-                    start_recapturing(*troop_entity, player_entity, attack_manager, sound_queue, game_info, &subworld2, commands);
-
-                    *slot = None;
                 }
                 troops.members.iter().any(|x| x.is_some())
             } else {
                 false
             }
         };
+
+        let in_captured_sequence = owl.capturing_state == OwlCapturingState::Captured ||
+            matches!(owl.state, OwlState::CaptureAttack(OwlCaptureAttackPhase::CaptureDonePushUp));
+        if in_captured_sequence && !recaptured {
+            game_info.capture_completed();
+        }
 
         owl.capturing_state = OwlCapturingState::None;
 
