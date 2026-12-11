@@ -84,7 +84,7 @@ pub fn do_move_player(
             if pos.y >= PLAYER_Y {
                 pos.y = PLAYER_Y;
                 player.state = Normal;
-                commands.push((entity, player_coll_rect()));
+                commands.add_component(entity, player_coll_rect());
 
                 attack_manager.pause(false);
                 game_info.escape_ended();
