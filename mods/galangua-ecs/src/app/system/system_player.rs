@@ -168,7 +168,8 @@ pub fn start_player_capturing(player: &mut Player, entity: Entity, commands: &mu
     commands.remove_component::<CollRect>(entity);
 }
 
-pub fn set_player_captured(entity: Entity, commands: &mut CommandBuffer) {
+pub fn set_player_captured(player: &mut Player, entity: Entity, commands: &mut CommandBuffer) {
+    player.state = PlayerState::Dead;
     commands.remove_component::<SpriteDrawable>(entity);
 }
 
