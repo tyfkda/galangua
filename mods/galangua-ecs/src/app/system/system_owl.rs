@@ -260,13 +260,6 @@ fn run_capture_attack(
                 *spd = 5 * ONE / 2;
 
                 owl.state = OwlState::CaptureAttack(OwlCaptureAttackPhase::NoCaptureGoOut);
-            } else if is_tractor_beam_capturing(tractor_beam) {
-                game_info.capture_player();
-                sound_queue.push_play_se(CH_JINGLE, SE_TRACTOR_BEAM2);
-
-                owl.capturing_state = OwlCapturingState::BeamTracting;
-                owl.state = OwlState::CaptureAttack(OwlCaptureAttackPhase::Capturing);
-                //self.base.count = 0;*/
             }
         }
         OwlCaptureAttackPhase::NoCaptureGoOut => {
@@ -533,6 +526,7 @@ pub fn do_move_tractor_beam(
     game_info: &mut GameInfo,
     star_manager: &mut StarManager,
     attack_manager: &mut AttackManager,
+    sound_queue: &mut SoundQueue,
     world: &mut SubWorld,
     commands: &mut CommandBuffer,
 ) {
@@ -567,7 +561,10 @@ pub fn do_move_tractor_beam(
                 start_player_capturing(player, player_entity, commands);
                 start_capturing(tractor_beam, player_entity);
 
-                game_info.start_capturing();
+                game_info.capture_player();
+                sound_queue.push_play_se(CH_JINGLE, SE_TRACTOR_BEAM2);
+                owl.capturing_state = OwlCapturingState::BeamTracting;
+                owl.state = OwlState::CaptureAttack(OwlCaptureAttackPhase::Capturing);
                 star_manager.set_capturing(true);
                 attack_manager.pause(true);
                 return;
@@ -690,10 +687,6 @@ fn start_capturing(tractor_beam: &mut TractorBeam, player_entity: Entity) {
     tractor_beam.capturing_player = Some(player_entity);
     tractor_beam.state = TractorBeamState::Capturing;
     tractor_beam.count = 0;
-}
-
-fn is_tractor_beam_capturing(tractor_beam: &TractorBeam) -> bool {
-    tractor_beam.state == TractorBeamState::Capturing
 }
 
 fn break_tractor_beam(tractor_beam: &mut TractorBeam, world: &mut SubWorld, commands: &mut CommandBuffer) {
