@@ -238,6 +238,7 @@ impl Game {
             .add_system(animate_owl_system())
             .add_system(move_troops_system())
             .add_system(move_tractor_beam_system())
+            .flush()
             .add_system(spawn_eneshot_system())
             .add_system(move_eneshot_system())
             .add_system(coll_check_myshot_enemy_system())

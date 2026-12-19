@@ -177,10 +177,6 @@ impl GameInfo {
         self.capture_enemy_fi = FormationIndex(0, 0);
     }
 
-    pub fn start_capturing(&mut self) {
-        self.capture_state = CaptureState::Capturing;
-    }
-
     pub fn capture_player(&mut self) {
         self.game_state = GameState::Capturing;
         self.capture_state = CaptureState::Capturing;

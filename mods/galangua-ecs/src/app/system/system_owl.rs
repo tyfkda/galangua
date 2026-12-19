@@ -260,13 +260,6 @@ fn run_capture_attack(
                 *spd = 5 * ONE / 2;
 
                 owl.state = OwlState::CaptureAttack(OwlCaptureAttackPhase::NoCaptureGoOut);
-            } else if is_tractor_beam_capturing(tractor_beam) {
-                game_info.capture_player();
-                sound_queue.push_play_se(CH_JINGLE, SE_TRACTOR_BEAM2);
-
-                owl.capturing_state = OwlCapturingState::BeamTracting;
-                owl.state = OwlState::CaptureAttack(OwlCaptureAttackPhase::Capturing);
-                //self.base.count = 0;*/
             }
         }
         OwlCaptureAttackPhase::NoCaptureGoOut => {
@@ -316,7 +309,7 @@ fn run_capture_attack(
             }
         }
         OwlCaptureAttackPhase::CaptureDonePushUp => {
-            let done = {
+            let captured_entity_opt = {
                 let (troops, posture) = <(&mut Troops, &mut Posture)>::query().get_mut(world, entity).unwrap();
                 let angle = &mut posture.1;
 
@@ -333,13 +326,17 @@ fn run_capture_attack(
                 let topy = -16 * ONE;
                 if offset.y <= topy {
                     offset.y = topy;
-                    true
+                    Some(captured_fighter.entity)
                 } else {
-                    false
+                    None
                 }
             };
 
-            if done {
+            if let Some(captured_entity) = captured_entity_opt {
+                commands.add_component(
+                    captured_entity,
+                    CollRect { offset: Vec2I::new(-6, -6), size: Vec2I::new(12, 12) },
+                );
                 //accessor.push_event(EventType::CaptureSequenceEnded);
                 set_to_formation(owl, entity, world, commands);
 
@@ -395,6 +392,9 @@ pub fn set_owl_damage(
     world: &mut SubWorld,
     commands: &mut CommandBuffer,
 ) -> u32 {
+    if owl.life == 0 {
+        return 0;
+    }
     if owl.life > power {
         sound_queue.push_play_se(CH_BOMB, SE_DAMAGE);
         owl.life -= power;
@@ -429,33 +429,46 @@ pub fn set_owl_damage(
                 game_info.escape_capturing();
                 star_manager.set_capturing(false);
             }
+            OwlCapturingState::Captured => {
+                star_manager.set_capturing(false);
+            }
             OwlCapturingState::Attacking | OwlCapturingState::Failed => {
                 game_info.end_capture_attack();
             }
         }
 
+        let mut recaptured = false;
         let keep_alive_as_ghost = {
             let (mut subworld1, mut subworld2) = world.split::<&mut Troops>();
             if let Ok(troops) = <&mut Troops>::query().get_mut(&mut subworld1, entity) {
                 let fi = <&Enemy>::query().get(&subworld2, entity).unwrap().formation_index;
                 let cap_fi = FormationIndex(fi.0, fi.1 - 1);
-                if let Some(slot) = troops.members.iter_mut().filter(|x| x.is_some()).find(|troop| {
-                    if let Ok(enemy) = <&mut Enemy>::query().get_mut(&mut subworld2, troop.as_ref().unwrap().entity) {
-                        enemy.formation_index == cap_fi
-                    } else {
-                        false
+                for slot in troops.members.iter_mut() {
+                    if let Some(troop) = slot {
+                        if let Ok(enemy) = <&mut Enemy>::query().get_mut(&mut subworld2, troop.entity) {
+                            if enemy.formation_index == cap_fi {
+                                let troop_entity = troop.entity;
+                                start_recapturing(troop_entity, player_entity, attack_manager, sound_queue, game_info, &subworld2, commands);
+                                *slot = None;
+                                recaptured = true;
+                            }
+                        } else {
+                            // Clear destroyed troop slot.
+                            *slot = None;
+                        }
                     }
-                }) {
-                    let troop_entity = &slot.as_ref().unwrap().entity;
-                    start_recapturing(*troop_entity, player_entity, attack_manager, sound_queue, game_info, &subworld2, commands);
-
-                    *slot = None;
                 }
                 troops.members.iter().any(|x| x.is_some())
             } else {
                 false
             }
         };
+
+        let in_captured_sequence = owl.capturing_state == OwlCapturingState::Captured ||
+            matches!(owl.state, OwlState::CaptureAttack(OwlCaptureAttackPhase::CaptureDonePushUp));
+        if in_captured_sequence && !recaptured {
+            game_info.capture_completed();
+        }
 
         owl.capturing_state = OwlCapturingState::None;
 
@@ -530,6 +543,7 @@ pub fn do_move_tractor_beam(
     game_info: &mut GameInfo,
     star_manager: &mut StarManager,
     attack_manager: &mut AttackManager,
+    sound_queue: &mut SoundQueue,
     world: &mut SubWorld,
     commands: &mut CommandBuffer,
 ) {
@@ -564,7 +578,10 @@ pub fn do_move_tractor_beam(
                 start_player_capturing(player, player_entity, commands);
                 start_capturing(tractor_beam, player_entity);
 
-                game_info.start_capturing();
+                game_info.capture_player();
+                sound_queue.push_play_se(CH_JINGLE, SE_TRACTOR_BEAM2);
+                owl.capturing_state = OwlCapturingState::BeamTracting;
+                owl.state = OwlState::CaptureAttack(OwlCaptureAttackPhase::Capturing);
                 star_manager.set_capturing(true);
                 attack_manager.pause(true);
                 return;
@@ -607,7 +624,8 @@ pub fn do_move_tractor_beam(
             move_capturing_player(player, posture, &(&tractor_beam.pos + &Vec2I::new(0, 8 * ONE)));
             if player.is_captured() {
                 on_player_captured(
-                    enemy, &tractor_beam.pos, entity, player_entity, game_info, commands);
+                    enemy, &tractor_beam.pos, entity, player, player_entity, game_info, commands);
+                owl.capturing_state = OwlCapturingState::Captured;
                 tractor_beam.state = TractorBeamState::Closing;
             }
         }
@@ -648,11 +666,12 @@ fn on_player_captured(
     enemy: &Enemy,
     pos: &Vec2I,
     owner: Entity,
-    player: Entity,
+    player: &mut Player,
+    player_entity: Entity,
     game_info: &mut GameInfo,
     commands: &mut CommandBuffer,
 ) {
-    set_player_captured(player, commands);
+    set_player_captured(player, player_entity, commands);
 
     let fi = FormationIndex(enemy.formation_index.0, enemy.formation_index.1 - 1);
     let base = EnemyBase::new(None);
@@ -661,7 +680,6 @@ fn on_player_captured(
         Zako { base, state: ZakoState::Troop },
         Posture(pos + &Vec2I::new(0, 8 * ONE), 0),
         Speed(0, 0),
-        CollRect { offset: Vec2I::new(-6, -6), size: Vec2I::new(12, 12) },
         SpriteDrawable { sprite_name: "rustacean_captured", offset: Vec2I::new(-8, -8) },
     ));
 
@@ -689,10 +707,6 @@ fn start_capturing(tractor_beam: &mut TractorBeam, player_entity: Entity) {
     tractor_beam.count = 0;
 }
 
-fn is_tractor_beam_capturing(tractor_beam: &TractorBeam) -> bool {
-    tractor_beam.state == TractorBeamState::Capturing
-}
-
 fn break_tractor_beam(tractor_beam: &mut TractorBeam, world: &mut SubWorld, commands: &mut CommandBuffer) {
     use TractorBeamState::*;
 
@@ -705,9 +719,12 @@ fn break_tractor_beam(tractor_beam: &mut TractorBeam, world: &mut SubWorld, comm
 
     match tractor_beam.state {
         Capturing => {
-            let player_entity = tractor_beam.capturing_player.unwrap();
+            let player_entity = tractor_beam.capturing_player.take().unwrap();
             let player = <&mut Player>::query().get_mut(world, player_entity).unwrap();
             escape_player_from_tractor_beam(player);
+        }
+        Closing => {
+            tractor_beam.capturing_player = None;
         }
         _ => {
             assert!(tractor_beam.capturing_player.is_none());

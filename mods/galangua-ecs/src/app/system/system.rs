@@ -269,9 +269,10 @@ pub fn move_tractor_beam(
     #[resource] game_info: &mut GameInfo,
     #[resource] star_manager: &mut StarManager,
     #[resource] attack_manager: &mut AttackManager,
+    #[resource] sound_queue: &mut SoundQueue,
     world: &mut SubWorld, commands: &mut CommandBuffer,
 ) {
-    do_move_tractor_beam(tractor_beam, *entity, owl, enemy, game_info, star_manager, attack_manager, world, commands);
+    do_move_tractor_beam(tractor_beam, *entity, owl, enemy, game_info, star_manager, attack_manager, sound_queue, world, commands);
 }
 
 #[system]
@@ -329,11 +330,18 @@ pub fn coll_check_myshot_enemy(
         }
     }
 
+    let mut destroyed: Vec<Entity> = Vec::new();
     for (enemy_entity, player_entity) in colls {
+        if destroyed.contains(&enemy_entity) {
+            continue;
+        }
         let enemy_type = <&Enemy>::query().get(world, enemy_entity).unwrap().enemy_type;
-        set_enemy_damage(
+        if set_enemy_damage(
             enemy_type, enemy_entity, 1, player_entity, star_manager, attack_manager, eneshot_spawner,
-            sound_queue, game_info, world, commands);
+            sound_queue, game_info, world, commands)
+        {
+            destroyed.push(enemy_entity);
+        }
     }
 }
 

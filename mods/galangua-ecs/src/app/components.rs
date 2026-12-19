@@ -112,7 +112,7 @@ pub enum OwlCapturingState {
     None,
     Attacking,
     BeamTracting,
-    //Captured,
+    Captured,
     Failed,
 }
 pub struct Owl {
