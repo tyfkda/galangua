@@ -301,10 +301,10 @@ impl AppearanceManager {
             nums.push(i);
         }
         let mut rng = Xoshiro128Plus::from_seed(rand::rng().random());
-        nums.partial_shuffle(&mut rng, count as usize);
+        let (shuffled, _) = nums.partial_shuffle(&mut rng, count as usize);
 
-        for i in 0..count {
-            orders[nums[i as usize]].shot_enable = true;
+        for &i in shuffled.iter() {
+            orders[i].shot_enable = true;
         }
     }
 }
