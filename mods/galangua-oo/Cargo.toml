@@ -13,4 +13,3 @@ rand = "0.10"
 rand_xoshiro = "0.8"
 
 galangua-common = { path = "../galangua-common" }
-ambassador = "0.3.5"

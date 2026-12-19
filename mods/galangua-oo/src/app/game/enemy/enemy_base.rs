@@ -1,7 +1,3 @@
-#![macro_use]
-
-use ambassador::delegatable_trait;
-
 use rand::RngExt;
 use rand::{SeedableRng};
 use rand_xoshiro::Xoshiro128Plus;
@@ -32,17 +28,60 @@ impl<'a> TrajAccessor for TrajAccessorImpl<'a> {
     fn get_stage_no(&self) -> u16 { self.accessor.get_stage_no() }
 }
 
-#[delegatable_trait]
 pub trait CoordinateTrait {
     fn pos(&self) -> &Vec2I;
     fn set_pos(&mut self, pos: &Vec2I);
     fn angle(&self) -> i32;
 }
 
-#[delegatable_trait]
 pub trait FormationTrait {
     fn formation_index(&self) -> &FormationIndex;
 }
+
+/// Generates trait implementations that delegate methods to a struct field
+/// (typically `EnemyInfo`).
+///
+/// Supported traits: `CoordinateTrait`, `FormationTrait`, `Collidable`.
+///
+/// # Example
+/// ```ignore
+/// delegate_enemy_traits!(Owl, info, CoordinateTrait, FormationTrait);
+/// ```
+macro_rules! delegate_enemy_traits {
+    ($ty:ty, $field:ident, CoordinateTrait) => {
+        impl $crate::app::game::enemy::enemy_base::CoordinateTrait for $ty {
+            fn pos(&self) -> &galangua_common::framework::types::Vec2I {
+                self.$field.pos()
+            }
+            fn set_pos(&mut self, pos: &galangua_common::framework::types::Vec2I) {
+                self.$field.set_pos(pos)
+            }
+            fn angle(&self) -> i32 {
+                self.$field.angle()
+            }
+        }
+    };
+    ($ty:ty, $field:ident, FormationTrait) => {
+        impl $crate::app::game::enemy::enemy_base::FormationTrait for $ty {
+            fn formation_index(&self) -> &galangua_common::app::game::FormationIndex {
+                self.$field.formation_index()
+            }
+        }
+    };
+    ($ty:ty, $field:ident, Collidable) => {
+        impl galangua_common::app::util::collision::Collidable for $ty {
+            fn get_collbox(&self) -> Option<galangua_common::app::util::collision::CollBox> {
+                self.$field.get_collbox()
+            }
+        }
+    };
+    ($ty:ty, $field:ident, $($trait_name:ident),+ $(,)?) => {
+        $(
+            delegate_enemy_traits!($ty, $field, $trait_name);
+        )+
+    };
+}
+pub(super) use delegate_enemy_traits;
 
 pub struct EnemyInfo {
     pub(super) pos: Vec2I,

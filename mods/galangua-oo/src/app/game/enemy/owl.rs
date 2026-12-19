@@ -1,7 +1,5 @@
-use ambassador::Delegate;
-
 use super::enemy::Enemy;
-use super::enemy_base::{EnemyBase, EnemyInfo, CoordinateTrait, FormationTrait};
+use super::enemy_base::{delegate_enemy_traits, EnemyBase, EnemyInfo};
 use super::tractor_beam::TractorBeam;
 use super::{Accessor, DamageResult};
 
@@ -59,9 +57,6 @@ enum CapturingState {
     Failed,
 }
 
-#[derive(Delegate)]
-#[delegate(CoordinateTrait, target="info")]
-#[delegate(FormationTrait, target="info")]
 pub struct Owl {
     pub(super) info: EnemyInfo,
     pub(super) base: EnemyBase,
@@ -72,6 +67,8 @@ pub struct Owl {
     troops: [Option<FormationIndex>; MAX_TROOPS],
     copy_angle_to_troops: bool,
 }
+
+delegate_enemy_traits!(Owl, info, CoordinateTrait, FormationTrait);
 
 impl Owl {
     pub fn new(

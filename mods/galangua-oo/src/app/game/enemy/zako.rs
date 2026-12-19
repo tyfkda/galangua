@@ -1,19 +1,15 @@
-use ambassador::Delegate;
-
 use super::enemy::Enemy;
-use super::enemy_base::{EnemyBase, EnemyInfo, CoordinateTrait, FormationTrait};
+use super::enemy_base::{delegate_enemy_traits, EnemyBase, EnemyInfo};
 use super::{Accessor, DamageResult};
 
 use crate::app::game::manager::CaptureEventType;
 
-use galangua_common::ambassador_impl_Collidable;
 use galangua_common::app::consts::*;
 use galangua_common::app::game::formation_table::Y_COUNT;
 use galangua_common::app::game::traj::Traj;
 use galangua_common::app::game::traj_command::TrajCommand;
 use galangua_common::app::game::traj_command_table::*;
 use galangua_common::app::game::{EnemyType, FormationIndex};
-use galangua_common::app::util::collision::{CollBox, Collidable};
 use galangua_common::framework::types::{Vec2I, ZERO_VEC};
 use galangua_common::framework::RendererTrait;
 
@@ -60,16 +56,14 @@ pub(super) enum ZakoState {
     Troop,
 }
 
-#[derive(Delegate)]
-#[delegate(Collidable, target="info")]
-#[delegate(CoordinateTrait, target="info")]
-#[delegate(FormationTrait, target="info")]
 pub(super) struct Zako {
     pub(super) enemy_type: EnemyType,
     pub(super) info: EnemyInfo,
     pub(super) base: EnemyBase,
     pub(super) state: ZakoState,
 }
+
+delegate_enemy_traits!(Zako, info, Collidable, CoordinateTrait, FormationTrait);
 
 impl Zako {
     pub fn new(
