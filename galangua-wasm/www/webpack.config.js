@@ -29,7 +29,8 @@ module.exports = {
       ],
     }),
     new WasmPackPlugin({
-      crateDirectory: __dirname,
+      crateDirectory: path.resolve(__dirname, '..'),
+      outDir: path.resolve(__dirname, '../pkg'),
     }),
   ],
   performance: {
