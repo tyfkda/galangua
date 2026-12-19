@@ -1,6 +1,6 @@
 use crate::util::math::ONE;
 
-pub const VERSION: &str = "VER 0.9.3";
+pub const VERSION: &str = "VER 0.9.4";
 
 pub const WIDTH: i32 = 224;
 pub const HEIGHT: i32 = 288;
