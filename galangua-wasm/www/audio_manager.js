@@ -14,13 +14,20 @@ class AudioManager {
 
   toggleEnabled() {
     this.enabled = !this.enabled
-    if (!this.enabled)
+    if (this.enabled) {
+      if (this.context && this.context.state === 'suspended')
+        this.context.resume()
+    } else {
       this.stopAll()
+    }
   }
 
   playSe(channel, filename) {
     if (!this.enabled)
       return
+
+    if (this.context.state === 'suspended')
+      this.context.resume()
 
     if (filename in this.audios) {
      if (channel < this.channels.length) {

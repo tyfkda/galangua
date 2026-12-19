@@ -23,12 +23,7 @@ window.play_se = function play_se(channel, filename) {
 }
 
 function isTouchDevice() {
-  try {
-    document.createEvent("TouchEvent")
-    return true
-  } catch (e) {
-    return false
-  }
+  return 'ontouchstart' in window || navigator.maxTouchPoints > 0
 }
 
 function disableBounce() {
@@ -161,7 +156,7 @@ class GamepadManager {
     if (!this.isSupported)
       return
     const gamepads = navigator.getGamepads()
-    if (gamepads.Length < 1)
+    if (gamepads.length < 1)
       return
     const gamepad = gamepads[0]
     if (!gamepad)
