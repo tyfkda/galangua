@@ -35,7 +35,9 @@ galangua-ecs = { path = "../mods/galangua-ecs", default-features = false, featur
 version = "0.3.107"
 features = [
     "console", "Window", "Document", "Element",
-    "HtmlImageElement", "HtmlCanvasElement", "CanvasRenderingContext2d",
+    "HtmlImageElement", "HtmlCanvasElement",
+    "WebGl2RenderingContext", "WebGlBuffer", "WebGlProgram", "WebGlShader",
+    "WebGlTexture", "WebGlUniformLocation", "WebGlVertexArrayObject",
     "Headers", "Request", "RequestInit", "RequestMode", "Response", "ReadableStream",
 ]
 
