@@ -1,11 +1,6 @@
-use atomic_refcell::AtomicRef;
-use legion::*;
+use hecs::{CommandBuffer, World};
 
 use galangua_common::app::consts::*;
-use galangua_common::app::game::appearance_manager::AppearanceManager;
-use galangua_common::app::game::attack_manager::AttackManager;
-use galangua_common::app::game::formation::Formation;
-use galangua_common::app::game::stage_indicator::StageIndicator;
 use galangua_common::app::game::star_manager::StarManager;
 use galangua_common::app::score_holder::ScoreHolder;
 use galangua_common::framework::types::Vec2I;
@@ -62,14 +57,10 @@ impl<T: TimerTrait, S: SystemTrait> GalanguaEcsApp<T, S> {
     fn back_to_title(&mut self) {
         let mut high_score_updated = false;
         if let AppState::Game(game_state) = &mut self.state {
-            if let Some(score_holder) = game_state.get_score_holder() {
-                let prev_high_score = self.score_holder.high_score;
-                self.score_holder = score_holder;
-                high_score_updated = self.score_holder.high_score > prev_high_score;
-            }
-            if let Some(star_manager) = game_state.get_star_manager() {
-                self.star_manager = star_manager.clone();  // Write back.
-            }
+            let prev_high_score = self.score_holder.high_score;
+            self.score_holder = game_state.get_score_holder();
+            high_score_updated = self.score_holder.high_score > prev_high_score;
+            self.star_manager = game_state.get_star_manager().clone();  // Write back.
             self.star_manager.set_stop(false);
             self.state = AppState::Title(Title::new());
 
@@ -217,49 +208,15 @@ impl Title {
 struct Game {
     world: World,
     resources: Resources,
-    schedule: Schedule,
+    commands: CommandBuffer,
 }
 
 impl Game {
     fn new(star_manager: &StarManager, high_score: u32) -> Self {
-        let schedule = Schedule::builder()
-            .add_system(update_game_controller_system())
-            .add_system(move_star_system())
-            .add_system(move_player_system())
-            .add_system(fire_myshot_system())
-            .add_system(move_myshot_system())
-            .add_system(move_formation_system())
-            .add_system(run_appearance_manager_system())
-            .flush()
-            .add_system(run_attack_manager_system())
-            .add_system(move_zako_system())
-            .add_system(animate_zako_system())
-            .add_system(move_owl_system())
-            .add_system(animate_owl_system())
-            .add_system(move_troops_system())
-            .add_system(move_tractor_beam_system())
-            .flush()
-            .add_system(spawn_eneshot_system())
-            .add_system(move_eneshot_system())
-            .add_system(coll_check_myshot_enemy_system())
-            .add_system(coll_check_player_enemy_system())
-            .add_system(coll_check_player_eneshot_system())
-            .add_system(recapture_fighter_system())
-            .add_system(move_sequential_anime_system())
-            .build();
+        let resources = Resources::new(star_manager.clone(), high_score);
 
-        let mut resources = Resources::default();
-        resources.insert(star_manager.clone());
-        resources.insert(StageIndicator::default());
-        resources.insert(Formation::default());
-        resources.insert(AppearanceManager::default());
-        resources.insert(AttackManager::default());
-        resources.insert(EneShotSpawner::default());
-        resources.insert(GameInfo::new(high_score));
-        resources.insert(SoundQueue::new());
-
-        let mut world = World::default();
-        world.push((
+        let mut world = World::new();
+        world.spawn((
             new_player(),
             Posture(Vec2I::new(CENTER_X, PLAYER_Y), 0),
             player_coll_rect(),
@@ -269,22 +226,115 @@ impl Game {
         Self {
             world,
             resources,
-            schedule,
+            commands: CommandBuffer::new(),
         }
     }
 
     fn update(&mut self, pad: &Pad, system: &mut impl SystemTrait) -> bool {
-        self.resources.insert(pad.clone());
+        let world = &mut self.world;
+        let res = &mut self.resources;
+        let commands = &mut self.commands;
 
-        self.schedule.execute(&mut self.world, &mut self.resources);
+        update_game_controller(
+            world,
+            &mut res.game_info,
+            &mut res.stage_indicator,
+            &mut res.formation,
+            &mut res.appearance_manager,
+            &mut res.attack_manager,
+            &mut res.eneshot_spawner,
+            &mut res.star_manager,
+            &mut res.sound_queue,
+            commands,
+        );
+        move_star(&mut res.star_manager);
+        move_player(world, pad, &mut res.game_info, &mut res.attack_manager, commands);
+        fire_myshot(world, pad, &mut res.sound_queue, commands);
+        move_myshot(world, commands);
+        move_formation(&mut res.formation);
+        run_appearance_manager(
+            world,
+            &mut res.appearance_manager,
+            &mut res.attack_manager,
+            &mut res.formation,
+            &mut res.game_info,
+            commands,
+        );
+        commands.run_on(world);
 
-        {
-            let mut sound_queue = self.resources.get_mut::<SoundQueue>().unwrap();
-            sound_queue.flush(system);
-        }
+        run_attack_manager(
+            world,
+            &mut res.attack_manager,
+            &mut res.sound_queue,
+            &mut res.game_info,
+            commands,
+        );
+        move_zako(
+            world,
+            &res.formation,
+            &mut res.eneshot_spawner,
+            &mut res.sound_queue,
+            &mut res.game_info,
+            commands,
+        );
+        animate_zako(world, &res.game_info);
+        move_owl(
+            world,
+            &res.formation,
+            &mut res.eneshot_spawner,
+            &mut res.sound_queue,
+            &mut res.game_info,
+            commands,
+        );
+        animate_owl(world, &res.game_info);
+        move_troops(world);
+        move_tractor_beam(
+            world,
+            &mut res.game_info,
+            &mut res.star_manager,
+            &mut res.attack_manager,
+            &mut res.sound_queue,
+            commands,
+        );
+        commands.run_on(world);
 
-        self.resources.get::<GameInfo>()
-            .map_or(true, |game_info| game_info.game_state != GameState::Finished)
+        spawn_eneshot(world, &mut res.eneshot_spawner, &res.game_info, commands);
+        move_eneshot(world, commands);
+        coll_check_myshot_enemy(
+            world,
+            &mut res.star_manager,
+            &mut res.attack_manager,
+            &mut res.eneshot_spawner,
+            &mut res.sound_queue,
+            &mut res.game_info,
+            commands,
+        );
+        coll_check_player_enemy(
+            world,
+            &mut res.star_manager,
+            &mut res.appearance_manager,
+            &mut res.attack_manager,
+            &mut res.sound_queue,
+            &mut res.eneshot_spawner,
+            &mut res.game_info,
+            commands,
+        );
+        coll_check_player_eneshot(
+            world,
+            &mut res.star_manager,
+            &mut res.appearance_manager,
+            &mut res.attack_manager,
+            &mut res.sound_queue,
+            &mut res.game_info,
+            commands,
+        );
+        recapture_fighter(world, &mut res.attack_manager, &mut res.game_info, commands);
+        move_sequential_anime(world, commands);
+        commands.run_on(world);
+
+        res.sound_queue.flush(system);
+
+        res.game_info.game_state != GameState::Finished
     }
 
     fn draw(&self, renderer: &mut impl RendererTrait) {
@@ -294,12 +344,11 @@ impl Game {
         draw_system(&self.world, &self.resources, renderer);
     }
 
-    fn get_score_holder(&self) -> Option<ScoreHolder> {
-        self.resources.get::<GameInfo>()
-            .map(|game_info| game_info.score_holder.clone())
+    fn get_score_holder(&self) -> ScoreHolder {
+        self.resources.game_info.score_holder.clone()
     }
 
-    fn get_star_manager(&self) -> Option<AtomicRef<'_, StarManager>> {
-        self.resources.get::<StarManager>()
+    fn get_star_manager(&self) -> &StarManager {
+        &self.resources.star_manager
     }
 }

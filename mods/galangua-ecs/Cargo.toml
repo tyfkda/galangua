@@ -7,9 +7,8 @@ edition = "2018"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-atomic_refcell = "0.1.6"
 getrandom = { version = "0.4", features = ["wasm_js"] }
-legion = { version = "0.4.0", default-features = false, features = ["codegen"], optional = true }
+hecs = "0.11"
 rand = "0.10"
 rand_xoshiro = "0.8"
 
@@ -17,5 +16,5 @@ galangua-common = { path = "../galangua-common" }
 
 [features]
 default = ["normal"]
-normal = ["legion"]
-wasm = ["legion/wasm-bindgen"]
+normal = []
+wasm = []

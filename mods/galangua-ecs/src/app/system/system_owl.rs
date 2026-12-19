@@ -1,6 +1,4 @@
-use legion::systems::CommandBuffer;
-use legion::world::SubWorld;
-use legion::*;
+use hecs::{CommandBuffer, Entity, World};
 
 use galangua_common::app::consts::*;
 use galangua_common::app::game::attack_manager::AttackManager;
@@ -49,16 +47,19 @@ pub fn do_move_owl(
     eneshot_spawner: &mut EneShotSpawner,
     sound_queue: &mut SoundQueue,
     game_info: &mut GameInfo,
-    world: &mut SubWorld, commands: &mut CommandBuffer,
+    world: &World, commands: &mut CommandBuffer,
 ) {
     match owl.state {
         OwlState::Appearance => {
-            let posture = <&mut Posture>::query().get_mut(world, entity).unwrap();
             let mut accessor = EneBaseAccessorImpl::new(formation, eneshot_spawner, game_info.stage);
-            if !owl.base.update_trajectory(posture, speed, &mut accessor) {
+            let cont = {
+                let mut posture = world.get::<&mut Posture>(entity).unwrap();
+                owl.base.update_trajectory(&mut posture, speed, &mut accessor)
+            };
+            if !cont {
                 owl.base.traj = None;
-                let enemy = <&Enemy>::query().get(world, entity).unwrap();
-                if enemy.formation_index.1 >= Y_COUNT as u8 {  // Assault
+                let fi_y = world.get::<&Enemy>(entity).unwrap().formation_index.1;
+                if fi_y >= Y_COUNT as u8 {  // Assault
                     owl.base.set_assault(speed, world);
                     owl.state = OwlState::Assault(0);
                 } else {
@@ -67,30 +68,33 @@ pub fn do_move_owl(
             }
         }
         OwlState::Formation => {
-            let (enemy, posture) = <(&Enemy, &mut Posture)>::query().get_mut(world, entity).unwrap();
+            let enemy = world.get::<&Enemy>(entity).unwrap();
+            let mut posture = world.get::<&mut Posture>(entity).unwrap();
             posture.0 = formation.pos(&enemy.formation_index);
 
             let ang = ANGLE * ONE / 128;
             posture.1 -= clamp(posture.1, -ang, ang);
         }
         OwlState::TrajAttack => {
-            let (subworld1, mut subworld2) = world.split::<(&Enemy, &Troops)>();
-            let (enemy, troops_opt) = <(&Enemy, Option<&Troops>)>::query().get(&subworld1, entity).unwrap();
-            update_attack_traj(owl, entity, enemy, speed, troops_opt, formation, eneshot_spawner, sound_queue, game_info, &mut subworld2);
+            let enemy = world.get::<&Enemy>(entity).unwrap();
+            let troops_opt = world.get::<&Troops>(entity).ok();
+            update_attack_traj(owl, entity, &enemy, speed, troops_opt.as_deref(), formation, eneshot_spawner, sound_queue, game_info, world);
         }
         OwlState::CaptureAttack(phase) => {
-            let (mut subworld1, mut subworld2) = world.split::<&mut TractorBeam>();
-            let tractor_beam_opt = <&mut TractorBeam>::query().get_mut(&mut subworld1, entity).ok();
-            run_capture_attack(owl, entity, phase, speed, tractor_beam_opt, formation, sound_queue, game_info, &mut subworld2, commands);
+            {
+                let mut tractor_beam_opt = world.get::<&mut TractorBeam>(entity).ok();
+                run_capture_attack(owl, entity, phase, speed, tractor_beam_opt.as_deref_mut(), formation, sound_queue, game_info, world, commands);
+            }
 
-            let posture = <&mut Posture>::query().get_mut(world, entity).unwrap();
-            forward(posture, speed);
+            let mut posture = world.get::<&mut Posture>(entity).unwrap();
+            forward(&mut posture, speed);
         }
         OwlState::MoveToFormation => {
             let result = {
-                let (enemy, posture) = <(&Enemy, &mut Posture)>::query().get_mut(world, entity).unwrap();
-                let result = move_to_formation(posture, speed, &enemy.formation_index, formation);
-                forward(posture, speed);
+                let enemy = world.get::<&Enemy>(entity).unwrap();
+                let mut posture = world.get::<&mut Posture>(entity).unwrap();
+                let result = move_to_formation(&mut posture, speed, &enemy.formation_index, formation);
+                forward(&mut posture, speed);
                 result
             };
             if result {
@@ -98,11 +102,11 @@ pub fn do_move_owl(
             }
         }
         OwlState::Assault(phase) => {
-            let posture = <&mut Posture>::query().get_mut(world, entity).unwrap();
-            if let Some(new_phase) = owl.base.update_assault(posture, phase, entity, game_info, commands) {
+            let mut posture = world.get::<&mut Posture>(entity).unwrap();
+            if let Some(new_phase) = owl.base.update_assault(&mut posture, phase, entity, game_info, commands) {
                 owl.state = OwlState::Assault(new_phase);
             }
-            forward(posture, speed);
+            forward(&mut posture, speed);
         }
     }
 }
@@ -111,15 +115,15 @@ pub fn owl_start_attack(
     owl: &mut Owl, capture_attack: bool, speed: &mut Speed, player_pos: &Vec2I,
     entity: Entity,
     sound_queue: &mut SoundQueue,
-    world: &mut SubWorld, commands: &mut CommandBuffer,
+    world: &World, commands: &mut CommandBuffer,
 ) {
-    let fi = <&Enemy>::query().get(world, entity).unwrap().formation_index;
+    let fi = world.get::<&Enemy>(entity).unwrap().formation_index;
     let flip_x = fi.0 >= (X_COUNT as u8) / 2;
     if !capture_attack {
-        let pos = <&Posture>::query().get(world, entity).unwrap().0;
+        let pos = world.get::<&Posture>(entity).unwrap().0;
         choose_troops(entity, &fi, &pos, world, commands);
 
-        let posture = <&Posture>::query().get(world, entity).unwrap();
+        let posture = world.get::<&Posture>(entity).unwrap();
         let table: &[TrajCommand] = &OWL_ATTACK_TABLE;
         let mut traj = Traj::new(table, &ZERO_VEC, flip_x, fi);
         traj.set_pos(&posture.0);
@@ -133,7 +137,7 @@ pub fn owl_start_attack(
 
         const DLIMIT: i32 = 4 * ONE;
         speed.0 = 3 * ONE / 2;
-        let posture = <&mut Posture>::query().get_mut(world, entity).unwrap();
+        let mut posture = world.get::<&mut Posture>(entity).unwrap();
         posture.1 = 0;
         if fi.0 < (X_COUNT as u8) / 2 {
             speed.1 = -DLIMIT;
@@ -148,7 +152,7 @@ pub fn owl_start_attack(
 
     sound_queue.push_play_se(CH_ATTACK, SE_ATTACK_START);
 
-    let enemy = <&mut Enemy>::query().get_mut(world, entity).unwrap();
+    let mut enemy = world.get::<&mut Enemy>(entity).unwrap();
     enemy.is_formation = false;
 }
 
@@ -157,17 +161,18 @@ fn update_attack_traj(
     formation: &Formation, eneshot_spawner: &mut EneShotSpawner,
     sound_queue: &mut SoundQueue,
     game_info: &GameInfo,
-    world: &mut SubWorld,
+    world: &World,
 ) {
     let result = {
         let mut accessor = EneBaseAccessorImpl::new(formation, eneshot_spawner, game_info.stage);
-        owl.base.update_attack(&<&mut Posture>::query().get_mut(world, entity).unwrap().0, owl.life > 0, &mut accessor)
+        let pos = world.get::<&Posture>(entity).unwrap().0;
+        owl.base.update_attack(&pos, owl.life > 0, &mut accessor)
      };
      if result {
         // Troops fire bullet, too.
         if let Some(troops) = troops_opt {
             for troop in troops.members.iter().flatten() {
-                if let Ok(troop_pos) = <&Posture>::query().get(world, troop.entity) {
+                if let Ok(troop_pos) = world.get::<&Posture>(troop.entity) {
                     eneshot_spawner.push(&troop_pos.0);
                 }
             }
@@ -175,13 +180,13 @@ fn update_attack_traj(
     }
 
     let mut accessor = EneBaseAccessorImpl::new(formation, eneshot_spawner, game_info.stage);
-    let posture = <&mut Posture>::query().get_mut(world, entity).unwrap();
-    if !owl.base.update_trajectory(posture, speed, &mut accessor) {
+    let mut posture = world.get::<&mut Posture>(entity).unwrap();
+    if !owl.base.update_trajectory(&mut posture, speed, &mut accessor) {
         owl.base.traj = None;
         if game_info.is_rush() {
             // Rush mode: Continue attacking
             //self.remove_destroyed_troops(accessor);
-            rush_attack(owl, enemy, posture);
+            rush_attack(owl, enemy, &posture);
             sound_queue.push_play_se(CH_ATTACK, SE_ATTACK_START);
         } else {
             owl.state = OwlState::MoveToFormation;
@@ -203,15 +208,14 @@ fn run_capture_attack(
     formation: &Formation,
     sound_queue: &mut SoundQueue,
     game_info: &mut GameInfo,
-    world: &mut SubWorld,
+    world: &World,
     commands: &mut CommandBuffer,
 ) {
     match phase {
         OwlCaptureAttackPhase::Capture => {
-            let posture = <&mut Posture>::query().get_mut(world, entity).unwrap();
+            let mut posture = world.get::<&mut Posture>(entity).unwrap();
             let target_pos = &owl.base.target_pos;
-            let pos = &mut posture.0;
-            let angle = &mut posture.1;
+            let Posture(pos, angle) = &mut *posture;
             let spd = &mut speed.0;
             let vangle = &mut speed.1;
 
@@ -241,7 +245,7 @@ fn run_capture_attack(
                 *angle = ANGLE / 2 * ONE;
                 *vangle = 0;
 
-                commands.add_component(
+                commands.insert_one(
                     entity,
                     create_tractor_beam(&(&*pos + &Vec2I::new(0, 8 * ONE))));
 
@@ -263,7 +267,8 @@ fn run_capture_attack(
             }
         }
         OwlCaptureAttackPhase::NoCaptureGoOut => {
-            let (enemy, posture) = <(&mut Enemy, &mut Posture)>::query().get_mut(world, entity).unwrap();
+            let enemy = world.get::<&Enemy>(entity).unwrap();
+            let mut posture = world.get::<&mut Posture>(entity).unwrap();
             let pos = &mut posture.0;
 
             if pos.y >= (HEIGHT + 8) * ONE {
@@ -273,7 +278,7 @@ fn run_capture_attack(
 
                 game_info.end_capture_attack();
                 if game_info.is_rush() {
-                    rush_attack(owl, enemy, posture);
+                    rush_attack(owl, &enemy, &posture);
                     sound_queue.push_play_se(CH_ATTACK, SE_ATTACK_START);
                 } else {
                     owl.state = OwlState::MoveToFormation;
@@ -297,8 +302,9 @@ fn run_capture_attack(
             }
         }
         OwlCaptureAttackPhase::CaptureDoneBack => {
-            let (enemy, posture) = <(&mut Enemy, &mut Posture)>::query().get_mut(world, entity).unwrap();
-            if move_to_formation(posture, speed, &enemy.formation_index, formation) {
+            let enemy = world.get::<&Enemy>(entity).unwrap();
+            let mut posture = world.get::<&mut Posture>(entity).unwrap();
+            if move_to_formation(&mut posture, speed, &enemy.formation_index, formation) {
                 let angle = &mut posture.1;
                 let spd = &mut speed.0;
 
@@ -310,7 +316,8 @@ fn run_capture_attack(
         }
         OwlCaptureAttackPhase::CaptureDonePushUp => {
             let captured_entity_opt = {
-                let (troops, posture) = <(&mut Troops, &mut Posture)>::query().get_mut(world, entity).unwrap();
+                let mut troops = world.get::<&mut Troops>(entity).unwrap();
+                let mut posture = world.get::<&mut Posture>(entity).unwrap();
                 let angle = &mut posture.1;
 
                 let ang = ANGLE * ONE / 128;
@@ -333,7 +340,7 @@ fn run_capture_attack(
             };
 
             if let Some(captured_entity) = captured_entity_opt {
-                commands.add_component(
+                commands.insert_one(
                     captured_entity,
                     CollRect { offset: Vec2I::new(-6, -6), size: Vec2I::new(12, 12) },
                 );
@@ -356,25 +363,22 @@ fn set_owl_capturing_player_completed(owl: &mut Owl, captured: bool) {
 fn set_to_formation(
     owl: &mut Owl,
     entity: Entity,
-    world: &mut SubWorld,
+    world: &World,
     commands: &mut CommandBuffer,
 ) -> bool {
-    {
-        let (mut subworld1, mut subworld2) = world.split::<&mut Troops>();
-        if let Ok(troops) = <&mut Troops>::query().get_mut(&mut subworld1, entity) {
-            release_troops(troops, &mut subworld2);
-            commands.remove_component::<Troops>(entity);
-        }
+    if let Ok(mut troops) = world.get::<&mut Troops>(entity) {
+        release_troops(&mut troops, world);
+        commands.remove_one::<Troops>(entity);
     }
 
     owl.capturing_state = OwlCapturingState::None;
     owl.state = OwlState::Formation;
 
-    let enemy = <&mut Enemy>::query().get_mut(world, entity).unwrap();
+    let mut enemy = world.get::<&mut Enemy>(entity).unwrap();
     enemy.is_formation = true;
 
     if owl.life == 0 {
-        commands.remove(entity);
+        commands.despawn(entity);
         false
     } else {
         true
@@ -389,7 +393,7 @@ pub fn set_owl_damage(
     star_manager: &mut StarManager,
     sound_queue: &mut SoundQueue,
     game_info: &mut GameInfo,
-    world: &mut SubWorld,
+    world: &World,
     commands: &mut CommandBuffer,
 ) -> u32 {
     if owl.life == 0 {
@@ -398,14 +402,14 @@ pub fn set_owl_damage(
     if owl.life > power {
         sound_queue.push_play_se(CH_BOMB, SE_DAMAGE);
         owl.life -= power;
-        let drawable = <&mut SpriteDrawable>::query().get_mut(world, entity).unwrap();
+        let mut drawable = world.get::<&mut SpriteDrawable>(entity).unwrap();
         drawable.sprite_name = "cpp21";
         0
     } else {
         owl.life = 0;
         let point = {
             let is_formation = owl.state == OwlState::Formation;
-            let guard_count = if let Ok(troops) = <&Troops>::query().get_mut(world, entity) {
+            let guard_count = if let Ok(troops) = world.get::<&Troops>(entity) {
                 troops.members.iter().flatten()
                     .filter(|troop| troop.is_guard)
                     .count() as u32
@@ -415,12 +419,9 @@ pub fn set_owl_damage(
             calc_point(is_formation, guard_count)
         };
 
-        {
-            let (mut subworld1, mut subworld2) = world.split::<&mut TractorBeam>();
-            if let Ok(tractor_beam) = <&mut TractorBeam>::query().get_mut(&mut subworld1, entity) {
-                break_tractor_beam(tractor_beam, &mut subworld2, commands);
-                remove_tractor_beam(entity, commands);
-            }
+        if let Ok(mut tractor_beam) = world.get::<&mut TractorBeam>(entity) {
+            break_tractor_beam(&mut tractor_beam, world, commands);
+            remove_tractor_beam(entity, commands);
         }
 
         match owl.capturing_state {
@@ -438,30 +439,27 @@ pub fn set_owl_damage(
         }
 
         let mut recaptured = false;
-        let keep_alive_as_ghost = {
-            let (mut subworld1, mut subworld2) = world.split::<&mut Troops>();
-            if let Ok(troops) = <&mut Troops>::query().get_mut(&mut subworld1, entity) {
-                let fi = <&Enemy>::query().get(&subworld2, entity).unwrap().formation_index;
-                let cap_fi = FormationIndex(fi.0, fi.1 - 1);
-                for slot in troops.members.iter_mut() {
-                    if let Some(troop) = slot {
-                        if let Ok(enemy) = <&mut Enemy>::query().get_mut(&mut subworld2, troop.entity) {
-                            if enemy.formation_index == cap_fi {
-                                let troop_entity = troop.entity;
-                                start_recapturing(troop_entity, player_entity, attack_manager, sound_queue, game_info, &subworld2, commands);
-                                *slot = None;
-                                recaptured = true;
-                            }
-                        } else {
-                            // Clear destroyed troop slot.
+        let keep_alive_as_ghost = if let Ok(mut troops) = world.get::<&mut Troops>(entity) {
+            let fi = world.get::<&Enemy>(entity).unwrap().formation_index;
+            let cap_fi = FormationIndex(fi.0, fi.1 - 1);
+            for slot in troops.members.iter_mut() {
+                if let Some(troop) = slot {
+                    if let Ok(enemy) = world.get::<&Enemy>(troop.entity) {
+                        if enemy.formation_index == cap_fi {
+                            let troop_entity = troop.entity;
+                            start_recapturing(troop_entity, player_entity, attack_manager, sound_queue, game_info, world, commands);
                             *slot = None;
+                            recaptured = true;
                         }
+                    } else {
+                        // Clear destroyed troop slot.
+                        *slot = None;
                     }
                 }
-                troops.members.iter().any(|x| x.is_some())
-            } else {
-                false
             }
+            troops.members.iter().any(|x| x.is_some())
+        } else {
+            false
         };
 
         let in_captured_sequence = owl.capturing_state == OwlCapturingState::Captured ||
@@ -477,11 +475,11 @@ pub fn set_owl_damage(
         sound_queue.push_play_se(CH_BOMB, SE_BOMB_ZAKO);
 
         if !keep_alive_as_ghost {
-            commands.remove(entity);
+            commands.despawn(entity);
         } else {
             // To keep moving troops.
-            commands.remove_component::<SpriteDrawable>(entity);
-            commands.remove_component::<CollRect>(entity);
+            commands.remove_one::<SpriteDrawable>(entity);
+            commands.remove_one::<CollRect>(entity);
         }
         point
     }
@@ -500,11 +498,11 @@ fn start_recapturing(
     attack_manager: &mut AttackManager,
     sound_queue: &mut SoundQueue,
     game_info: &mut GameInfo,
-    world: &SubWorld, commands: &mut CommandBuffer,
+    world: &World, commands: &mut CommandBuffer,
 ) {
-    let &Posture(pos, angle) = <&Posture>::query().get(world, owner_entity).unwrap();
+    let Posture(pos, angle) = (*world.get::<&Posture>(owner_entity).unwrap()).clone();
     start_recapture_effect(&pos, angle, player_entity, commands);
-    commands.remove(owner_entity);
+    commands.despawn(owner_entity);
     attack_manager.pause(true);
     sound_queue.push_play_se(CH_JINGLE, SE_RECAPTURE);
 
@@ -534,7 +532,7 @@ fn create_tractor_beam(pos: &Vec2I) -> TractorBeam {
 }
 
 fn remove_tractor_beam(entity: Entity, commands: &mut CommandBuffer) {
-    commands.remove_component::<TractorBeam>(entity);
+    commands.remove_one::<TractorBeam>(entity);
 }
 
 pub fn do_move_tractor_beam(
@@ -544,7 +542,7 @@ pub fn do_move_tractor_beam(
     star_manager: &mut StarManager,
     attack_manager: &mut AttackManager,
     sound_queue: &mut SoundQueue,
-    world: &mut SubWorld,
+    world: &World,
     commands: &mut CommandBuffer,
 ) {
     use TractorBeamState::*;
@@ -558,12 +556,13 @@ pub fn do_move_tractor_beam(
             let an = tractor_beam.size_count / ONE;
             if an != pn {
                 let i = pn as usize;
-                let entity = commands.push((
+                let beam_entity = world.reserve_entity();
+                commands.insert(beam_entity, (
                     Posture(&tractor_beam.pos + &Vec2I::new(0, TRACTOR_BEAM_Y_OFFSET_TABLE[i] * ONE), 0),
                     SpriteDrawable { sprite_name: TRACTOR_BEAM_SPRITE_NAMES[i], offset: Vec2I::new(-24, 0) },
                     SpriteColor(0, 0, 0),
                 ));
-                tractor_beam.beam_sprites[i] = Some(entity);
+                tractor_beam.beam_sprites[i] = Some(beam_entity);
 
                 if an as usize >= TRACTOR_BEAM_SPRITE_NAMES.len() {
                     tractor_beam.size_count = an * ONE;
@@ -574,8 +573,8 @@ pub fn do_move_tractor_beam(
         }
         Full => {
             if let Some(player_entity) = can_tractor_beam_capture_player(game_info, &tractor_beam.pos, world) {
-                let player = <&mut Player>::query().get_mut(world, player_entity).unwrap();
-                start_player_capturing(player, player_entity, commands);
+                let mut player = world.get::<&mut Player>(player_entity).unwrap();
+                start_player_capturing(&mut player, player_entity, commands);
                 start_capturing(tractor_beam, player_entity);
 
                 game_info.capture_player();
@@ -603,7 +602,7 @@ pub fn do_move_tractor_beam(
             if an != pn {
                 let i = an as usize;
                 if let Some(entity) = tractor_beam.beam_sprites[i].take() {
-                    commands.remove(entity);
+                    commands.despawn(entity);
                 }
 
                 if an == 0 {
@@ -620,11 +619,12 @@ pub fn do_move_tractor_beam(
         Closed => {}
         Capturing => {
             let player_entity = tractor_beam.capturing_player.unwrap();
-            let (player, posture) = <(&mut Player, &mut Posture)>::query().iter_mut(world).find(|_| true).unwrap();
-            move_capturing_player(player, posture, &(&tractor_beam.pos + &Vec2I::new(0, 8 * ONE)));
+            let mut player = world.get::<&mut Player>(player_entity).unwrap();
+            let mut posture = world.get::<&mut Posture>(player_entity).unwrap();
+            move_capturing_player(&mut player, &mut posture, &(&tractor_beam.pos + &Vec2I::new(0, 8 * ONE)));
             if player.is_captured() {
                 on_player_captured(
-                    enemy, &tractor_beam.pos, entity, player, player_entity, game_info, commands);
+                    enemy, &tractor_beam.pos, entity, &mut player, player_entity, game_info, world, commands);
                 owl.capturing_state = OwlCapturingState::Captured;
                 tractor_beam.state = TractorBeamState::Closing;
             }
@@ -634,13 +634,13 @@ pub fn do_move_tractor_beam(
     update_beam_colors(&tractor_beam.beam_sprites, tractor_beam.color_count, world);
 }
 
-fn update_beam_colors(beam_sprites: &[Option<Entity>], color_count: u32, world: &mut SubWorld) {
+fn update_beam_colors(beam_sprites: &[Option<Entity>], color_count: u32, world: &World) {
     for (i, beam_sprite) in beam_sprites.iter().enumerate() {
         if let Some(entity) = beam_sprite {
             let hue = color_count * 64 + i as u32 * 160;
             let (r, g, b) = hsv(hue, 255, 255);
 
-            if let Ok(color) = <&mut SpriteColor>::query().get_mut(world, *entity) {
+            if let Ok(mut color) = world.get::<&mut SpriteColor>(*entity) {
                 *color = SpriteColor(r, g, b);
             }
         }
@@ -649,14 +649,14 @@ fn update_beam_colors(beam_sprites: &[Option<Entity>], color_count: u32, world: 
 
 fn can_tractor_beam_capture_player(
     game_info: &GameInfo, beam_pos: &Vec2I,
-    world: &SubWorld,
+    world: &World,
 ) -> Option<Entity> {
     const RANGE: i32 = 24 * ONE;
-    for (_player, player_pos, entity) in <(&Player, &Posture, Entity)>::query().iter(world) {
+    for (entity, _player, player_pos) in world.query::<(Entity, &Player, &Posture)>().iter() {
         if game_info.can_capture() &&
             (player_pos.0.x - beam_pos.x).abs() <= RANGE
         {
-            return Some(*entity)
+            return Some(entity)
         }
     }
     None
@@ -669,13 +669,15 @@ fn on_player_captured(
     player: &mut Player,
     player_entity: Entity,
     game_info: &mut GameInfo,
+    world: &World,
     commands: &mut CommandBuffer,
 ) {
     set_player_captured(player, player_entity, commands);
 
     let fi = FormationIndex(enemy.formation_index.0, enemy.formation_index.1 - 1);
     let base = EnemyBase::new(None);
-    let captured = commands.push((
+    let captured = world.reserve_entity();
+    commands.insert(captured, (
         Enemy { enemy_type: EnemyType::CapturedFighter, formation_index: fi, is_formation: false },
         Zako { base, state: ZakoState::Troop },
         Posture(pos + &Vec2I::new(0, 8 * ONE), 0),
@@ -685,7 +687,7 @@ fn on_player_captured(
 
     let mut troops = Troops { members: Default::default(), copy_angle_to_troops: false };
     add_captured_player_to_troops(&mut troops, captured, &Vec2I::new(0, 16 * ONE));
-    commands.add_component(owner, troops);
+    commands.insert_one(owner, troops);
 
     game_info.alive_enemy_count += 1;
 }
@@ -707,12 +709,12 @@ fn start_capturing(tractor_beam: &mut TractorBeam, player_entity: Entity) {
     tractor_beam.count = 0;
 }
 
-fn break_tractor_beam(tractor_beam: &mut TractorBeam, world: &mut SubWorld, commands: &mut CommandBuffer) {
+fn break_tractor_beam(tractor_beam: &mut TractorBeam, world: &World, commands: &mut CommandBuffer) {
     use TractorBeamState::*;
 
     for slot in tractor_beam.beam_sprites.iter_mut() {
         if let Some(beam) = slot {
-            commands.remove(*beam);
+            commands.despawn(*beam);
             *slot = None;
         }
     }
@@ -720,8 +722,8 @@ fn break_tractor_beam(tractor_beam: &mut TractorBeam, world: &mut SubWorld, comm
     match tractor_beam.state {
         Capturing => {
             let player_entity = tractor_beam.capturing_player.take().unwrap();
-            let player = <&mut Player>::query().get_mut(world, player_entity).unwrap();
-            escape_player_from_tractor_beam(player);
+            let mut player = world.get::<&mut Player>(player_entity).unwrap();
+            escape_player_from_tractor_beam(&mut player);
         }
         Closing => {
             tractor_beam.capturing_player = None;
@@ -740,7 +742,7 @@ fn choose_troops(
     leader_entity: Entity,
     leader_fi: &FormationIndex,
     leader_pos: &Vec2I,
-    world: &mut SubWorld,
+    world: &World,
     commands: &mut CommandBuffer,
 ) {
     let indices = [
@@ -750,11 +752,11 @@ fn choose_troops(
     ];
     let mut troops = Troops { members: Default::default(), copy_angle_to_troops: true };
     let mut i = 0;
-    for (enemy, zako, posture, zako_entity) in <(&mut Enemy, &mut Zako, &Posture, Entity)>::query().iter_mut(world) {
+    for (zako_entity, enemy, zako, posture) in world.query::<(Entity, &mut Enemy, &mut Zako, &Posture)>().iter() {
         for (index, is_guard) in indices.iter() {
             if enemy.formation_index == *index && enemy.is_formation {
                 let offset = &posture.0 - leader_pos;
-                troops.members[i] = Some(Troop { entity: *zako_entity, offset, is_guard: *is_guard });
+                troops.members[i] = Some(Troop { entity: zako_entity, offset, is_guard: *is_guard });
                 i += 1;
                 set_zako_to_troop(zako, enemy);
                 break;
@@ -762,16 +764,16 @@ fn choose_troops(
         }
     }
     if i > 0 {
-        commands.add_component(leader_entity, troops);
+        commands.insert_one(leader_entity, troops);
     }
 }
 
 pub fn update_troops(
-    troops: &mut Troops, owner: Entity, _owl: &mut Owl, world: &mut SubWorld,
+    troops: &mut Troops, owner: Entity, _owl: &mut Owl, world: &World,
 ) {
-    let &Posture(pos, angle) = <&Posture>::query().get(world, owner).unwrap();
+    let Posture(pos, angle) = (*world.get::<&Posture>(owner).unwrap()).clone();
     for member in troops.members.iter().flatten() {
-        if let Ok(member_pos) = <&mut Posture>::query().get_mut(world, member.entity) {
+        if let Ok(mut member_pos) = world.get::<&mut Posture>(member.entity) {
             member_pos.0 = &pos + &member.offset;
             if troops.copy_angle_to_troops {
                 member_pos.1 = angle;
@@ -786,10 +788,14 @@ fn add_captured_player_to_troops(troops: &mut Troops, captured: Entity, offset: 
     troops.members[0] = Some(Troop { entity: captured, offset: *offset, is_guard: false });
 }
 
-fn release_troops(troops: &mut Troops, world: &mut SubWorld) {
+fn release_troops(troops: &mut Troops, world: &World) {
     for member_opt in troops.members.iter_mut().filter(|x| x.is_some()) {
         let member = member_opt.as_ref().unwrap();
-        if let Ok((enemy, zako, posture)) = <(&mut Enemy, &mut Zako, &mut Posture)>::query().get_mut(world, member.entity) {
+        if let (Ok(mut enemy), Ok(mut zako), Ok(mut posture)) = (
+            world.get::<&mut Enemy>(member.entity),
+            world.get::<&mut Zako>(member.entity),
+            world.get::<&mut Posture>(member.entity),
+        ) {
             enemy.is_formation = true;
             zako.state = ZakoState::Formation;
             posture.1 = normalize_angle(posture.1);

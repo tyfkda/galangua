@@ -1,6 +1,4 @@
-use legion::systems::CommandBuffer;
-use legion::world::SubWorld;
-use legion::*;
+use hecs::{CommandBuffer, Entity, World};
 use rand::{RngExt, SeedableRng};
 use rand_xoshiro::Xoshiro128Plus;
 
@@ -20,6 +18,32 @@ use super::components::*;
 use super::system::system_player::{enable_player_shot, enum_player_target_pos, restart_player};
 
 const WAIT1: u32 = 60;
+
+pub struct Resources {
+    pub star_manager: StarManager,
+    pub stage_indicator: StageIndicator,
+    pub formation: Formation,
+    pub appearance_manager: AppearanceManager,
+    pub attack_manager: AttackManager,
+    pub eneshot_spawner: EneShotSpawner,
+    pub game_info: GameInfo,
+    pub sound_queue: SoundQueue,
+}
+
+impl Resources {
+    pub fn new(star_manager: StarManager, high_score: u32) -> Self {
+        Self {
+            star_manager,
+            stage_indicator: StageIndicator::default(),
+            formation: Formation::default(),
+            appearance_manager: AppearanceManager::default(),
+            attack_manager: AttackManager::default(),
+            eneshot_spawner: EneShotSpawner::default(),
+            game_info: GameInfo::new(high_score),
+            sound_queue: SoundQueue::new(),
+        }
+    }
+}
 
 #[derive(PartialEq)]
 pub enum GameState {
@@ -79,7 +103,7 @@ impl GameInfo {
         &mut self, stage_indicator: &mut StageIndicator, formation: &mut Formation,
         appearance_manager: &mut AppearanceManager, attack_manager: &mut AttackManager,
         eneshot_spawner: &mut EneShotSpawner, star_manager: &mut StarManager, sound_queue: &mut SoundQueue,
-        world: &mut SubWorld, commands: &mut CommandBuffer,
+        world: &World, commands: &mut CommandBuffer,
     ) {
         self.frame_count = self.frame_count.wrapping_add(1);
         self.check_stage_state(appearance_manager);
@@ -127,7 +151,7 @@ impl GameInfo {
             GameState::WaitReady2 => {
                 self.count += 1;
                 if self.count >= 60 {
-                    for player in <&mut Player>::query().iter_mut(world) {
+                    for player in world.query::<&mut Player>().iter() {
                         enable_player_shot(player, true);
                     }
                     appearance_manager.pause(false);
@@ -159,8 +183,8 @@ impl GameInfo {
         }
     }
 
-    fn all_destroyed(&self, world: &SubWorld) -> bool {
-        return !<&EneShot>::query().iter(world).any(|_| true);
+    fn all_destroyed(&self, world: &World) -> bool {
+        world.query::<&EneShot>().iter().next().is_none()
     }
 
     pub fn can_capture_attack(&self) -> bool {
@@ -239,7 +263,7 @@ impl GameInfo {
         }
     }
 
-    pub fn next_player(&mut self, appearance_manager: &mut AppearanceManager, attack_manager: &mut AttackManager, world: &mut SubWorld, commands: &mut CommandBuffer) {
+    pub fn next_player(&mut self, appearance_manager: &mut AppearanceManager, attack_manager: &mut AttackManager, world: &World, commands: &mut CommandBuffer) {
         self.left_ship -= 1;
         if self.left_ship == 0 {
             appearance_manager.pause(true);
@@ -247,8 +271,8 @@ impl GameInfo {
             self.game_state = GameState::GameOver;
             self.count = 0;
         } else {
-            for (player, pos, entity) in <(&mut Player, &mut Posture, Entity)>::query().iter_mut(world) {
-                restart_player(player, *entity, pos, commands);
+            for (entity, player, pos) in world.query::<(Entity, &mut Player, &mut Posture)>().iter() {
+                restart_player(player, entity, pos, commands);
                 enable_player_shot(player, false);
             }
             self.game_state = GameState::WaitReady2;
@@ -326,7 +350,7 @@ impl EneShotSpawner {
         self.queue.push(*pos);
     }
 
-    pub fn update(&mut self, game_info: &GameInfo, world: &SubWorld, commands: &mut CommandBuffer) {
+    pub fn update(&mut self, game_info: &GameInfo, world: &World, commands: &mut CommandBuffer) {
         if self.shot_paused_count > 0 {
             self.shot_paused_count -= 1;
         } else {
@@ -344,8 +368,8 @@ impl EneShotSpawner {
         self.queue.clear();
     }
 
-    fn process_queue(&mut self, game_info: &GameInfo, world: &SubWorld, commands: &mut CommandBuffer) {
-        let shot_count = <&EneShot>::query().iter(world).count();
+    fn process_queue(&mut self, game_info: &GameInfo, world: &World, commands: &mut CommandBuffer) {
+        let shot_count = world.query::<&EneShot>().iter().count();
         let mut rng = Xoshiro128Plus::from_seed(rand::rng().random());
         let target_pos = enum_player_target_pos(world);
         let count = target_pos.len();
@@ -357,7 +381,7 @@ impl EneShotSpawner {
             let limit = ANGLE * ONE * 30 / 360;
             let angle = clamp(angle, -limit, limit);
             let vel = calc_velocity(angle + ANGLE * ONE / 2, calc_ene_shot_speed(game_info.stage));
-            commands.push((
+            commands.spawn((
                 EneShot(vel),
                 Posture(*pos, 0),
                 CollRect { offset: Vec2I::new(-1, -4), size: Vec2I::new(1, 8) },

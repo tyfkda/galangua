@@ -1,4 +1,4 @@
-use legion::*;
+use hecs::Entity;
 
 use galangua_common::app::game::traj::Traj;
 use galangua_common::app::game::{EnemyType, FormationIndex};

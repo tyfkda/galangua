@@ -1,6 +1,4 @@
-use legion::systems::CommandBuffer;
-use legion::world::SubWorld;
-use legion::*;
+use hecs::{CommandBuffer, Entity, World};
 
 use galangua_common::app::consts::*;
 use galangua_common::app::game::attack_manager::AttackManager;
@@ -33,14 +31,14 @@ pub fn do_move_player(
     player: &mut Player, pad: &Pad, entity: Entity,
     game_info: &mut GameInfo,
     attack_manager: &mut AttackManager,
-    world: &mut SubWorld, commands: &mut CommandBuffer,
+    world: &World, commands: &mut CommandBuffer,
 ) {
     use PlayerState::*;
 
     match player.state {
         Normal => {
             let x = {
-                let posture = <&mut Posture>::query().get_mut(world, entity).unwrap();
+                let mut posture = world.get::<&mut Posture>(entity).unwrap();
                 let pos = &mut posture.0;
                 if pad.is_pressed(PadBit::L) {
                     pos.x -= PLAYER_SPEED;
@@ -60,7 +58,7 @@ pub fn do_move_player(
             };
 
             if let Some(dual) = player.dual {
-                let posture = <&mut Posture>::query().get_mut(world, dual).unwrap();
+                let mut posture = world.get::<&mut Posture>(dual).unwrap();
                 posture.0.x = x + 16 * ONE;
             }
         }
@@ -69,22 +67,21 @@ pub fn do_move_player(
         }
         Dead | Captured => {}
         MoveHomePos => {
-            let posture = <&mut Posture>::query().get_mut(world, entity).unwrap();
+            let mut posture = world.get::<&mut Posture>(entity).unwrap();
             let pos = &mut posture.0;
             let speed = 2 * ONE;
             pos.x += clamp(HOME_X - pos.x, -speed, speed);
         }
         EscapeCapturing => {
             const D: i32 = 1 * ONE;
-            let posture = <&mut Posture>::query().get_mut(world, entity).unwrap();
-            let pos = &mut posture.0;
-            let angle = &mut posture.1;
+            let mut posture = world.get::<&mut Posture>(entity).unwrap();
+            let Posture(pos, angle) = &mut *posture;
             pos.y += D;
             *angle = 0;
             if pos.y >= PLAYER_Y {
                 pos.y = PLAYER_Y;
                 player.state = Normal;
-                commands.add_component(entity, player_coll_rect());
+                commands.insert_one(entity, player_coll_rect());
 
                 attack_manager.pause(false);
                 game_info.escape_ended();
@@ -95,19 +92,20 @@ pub fn do_move_player(
 
 fn set_player_recapture_done(
     player: &mut Player, entity: Entity,
-    world: &mut SubWorld, commands: &mut CommandBuffer,
+    world: &World, commands: &mut CommandBuffer,
 ) -> bool {
     let dual = player.state != PlayerState::Dead;
     if dual {
-        let posture = <&Posture>::query().get(world, entity).unwrap();
-        let dual = commands.push((
+        let posture = world.get::<&Posture>(entity).unwrap();
+        let dual = world.reserve_entity();
+        commands.insert(dual, (
             Posture(&posture.0 + &Vec2I::new(16 * ONE, 0), 0),
             player_sprite(),
         ));
         player.dual = Some(dual);
     } else {
-        let posture = <&mut Posture>::query().get_mut(world, entity).unwrap();
-        restart_player(player, entity, posture, commands);
+        let mut posture = world.get::<&mut Posture>(entity).unwrap();
+        restart_player(player, entity, &mut posture, commands);
     }
     player.state = PlayerState::Normal;
     dual
@@ -140,37 +138,37 @@ pub fn can_player_fire(player: &Player) -> bool {
 
 pub fn crash_player(
     player: &mut Player, dual: bool, sound_queue: &mut SoundQueue, entity: Entity,
-    world: &mut SubWorld, commands: &mut CommandBuffer,
+    world: &World, commands: &mut CommandBuffer,
 ) -> bool {
     sound_queue.push_play_se(CH_BOMB, SE_BOMB_PLAYER);
     if dual {
         if let Some(dual) = player.dual.take() {
-            commands.remove(dual);
+            commands.despawn(dual);
         }
         false
     } else if let Some(dual) = player.dual.take() {
-        let dual_pos = <&Posture>::query().get_mut(world, dual).unwrap().0;
-        commands.remove(dual);
-        let posture = <&mut Posture>::query().get_mut(world, entity).unwrap();
+        let dual_pos = world.get::<&Posture>(dual).unwrap().0;
+        commands.despawn(dual);
+        let mut posture = world.get::<&mut Posture>(entity).unwrap();
         posture.0 = dual_pos;
         false
     } else {
         player.state = PlayerState::Dead;
         player.count = 0;
-        commands.remove_component::<CollRect>(entity);
-        commands.remove_component::<SpriteDrawable>(entity);
+        commands.remove_one::<CollRect>(entity);
+        commands.remove_one::<SpriteDrawable>(entity);
         true
     }
 }
 
 pub fn start_player_capturing(player: &mut Player, entity: Entity, commands: &mut CommandBuffer) {
     player.state = PlayerState::Capturing;
-    commands.remove_component::<CollRect>(entity);
+    commands.remove_one::<CollRect>(entity);
 }
 
 pub fn set_player_captured(player: &mut Player, entity: Entity, commands: &mut CommandBuffer) {
     player.state = PlayerState::Dead;
-    commands.remove_component::<SpriteDrawable>(entity);
+    commands.remove_one::<SpriteDrawable>(entity);
 }
 
 pub fn escape_player_from_tractor_beam(player: &mut Player) {
@@ -181,8 +179,8 @@ pub fn restart_player(player: &mut Player, entity: Entity, posture: &mut Posture
     player.state = PlayerState::Normal;
     posture.0 = Vec2I::new(CENTER_X, PLAYER_Y);
 
-    commands.add_component(entity, player_sprite());
-    commands.add_component(entity, player_coll_rect());
+    commands.insert_one(entity, player_sprite());
+    commands.insert_one(entity, player_coll_rect());
 }
 
 pub fn enable_player_shot(player: &mut Player, enable: bool) {
@@ -197,12 +195,12 @@ pub fn player_coll_rect() -> CollRect {
     CollRect { offset: Vec2I::new(-4, -4), size: Vec2I::new(8, 8) }
 }
 
-pub fn enum_player_target_pos(world: &SubWorld) -> Vec<Vec2I> {
+pub fn enum_player_target_pos(world: &World) -> Vec<Vec2I> {
     let mut target_pos = Vec::new();
-    for (player, posture) in <(&Player, &Posture)>::query().iter(world) {
+    for (player, posture) in world.query::<(&Player, &Posture)>().iter() {
         target_pos.push(posture.0);
         if let Some(dual) = player.dual {
-            if let Ok(dual_posture) = <&Posture>::query().get(world, dual) {
+            if let Ok(dual_posture) = world.get::<&Posture>(dual) {
                 target_pos.push(dual_posture.0);
             }
         }
@@ -212,7 +210,7 @@ pub fn enum_player_target_pos(world: &SubWorld) -> Vec<Vec2I> {
 
 // MyShot
 
-pub fn do_fire_myshot(player: &Player, posture: &Posture, entity: Entity, commands: &mut CommandBuffer) -> bool {
+pub fn do_fire_myshot(player: &Player, posture: &Posture, entity: Entity, world: &World, commands: &mut CommandBuffer) -> bool {
     if !can_player_fire(player) {
         return false;
     }
@@ -220,7 +218,8 @@ pub fn do_fire_myshot(player: &Player, posture: &Posture, entity: Entity, comman
     let posture = Posture(&posture.0 + &calc_velocity(posture.1, 4 * ONE), posture.1);
     let dual = if player.dual.is_some() {
         assert!(posture.1 == 0);
-        let second = commands.push((
+        let second = world.reserve_entity();
+        commands.insert(second, (
             Posture(&posture.0 + &Vec2I::new(16 * ONE, 0), posture.1),
             SpriteDrawable { sprite_name: "myshot", offset: Vec2I::new(-2, -4) },
         ));
@@ -229,7 +228,7 @@ pub fn do_fire_myshot(player: &Player, posture: &Posture, entity: Entity, comman
         None
     };
 
-    commands.push((
+    commands.spawn((
         MyShot { player_entity: entity, dual },
         posture,
         CollRect { offset: Vec2I::new(-1, -4), size: Vec2I::new(1, 8) },
@@ -238,17 +237,17 @@ pub fn do_fire_myshot(player: &Player, posture: &Posture, entity: Entity, comman
     true
 }
 
-pub fn do_move_myshot(shot: &MyShot, entity: Entity, world: &mut SubWorld, commands: &mut CommandBuffer) {
+pub fn do_move_myshot(shot: &MyShot, entity: Entity, world: &World, commands: &mut CommandBuffer) {
     let mut cont = false;
     for e in [Some(entity), shot.dual].iter().flatten() {
-        let posture = <&mut Posture>::query().get_mut(world, *e).unwrap();
+        let mut posture = world.get::<&mut Posture>(*e).unwrap();
+        let angle = posture.1;
         let pos = &mut posture.0;
-        let angle = &posture.1;
 
-        if *angle == 0 {
+        if angle == 0 {
             pos.y -= MYSHOT_SPEED;
         } else {
-            *pos += &calc_velocity(*angle, MYSHOT_SPEED);
+            *pos += &calc_velocity(angle, MYSHOT_SPEED);
         }
         if !out_of_screen(pos) {
             cont = true;
@@ -270,9 +269,9 @@ fn out_of_screen(pos: &Vec2I) -> bool {
 
 pub fn delete_myshot(shot: &MyShot, entity: Entity, commands: &mut CommandBuffer) {
     if let Some(dual) = shot.dual {
-        commands.remove(dual);
+        commands.despawn(dual);
     }
-    commands.remove(entity);
+    commands.despawn(entity);
 }
 
 // Recapture effect
@@ -281,7 +280,7 @@ pub fn start_recapture_effect(
     pos: &Vec2I, angle: i32, player_entity: Entity,
     commands: &mut CommandBuffer,
 ) {
-    commands.push((
+    commands.spawn((
         RecapturedFighter { state: RecapturedFighterState::Rotate, player_entity },
         Posture(*pos, angle),
         player_sprite(),
@@ -292,7 +291,7 @@ pub fn do_recapture_fighter(
     me: &mut RecapturedFighter, entity: Entity,
     attack_manager: &mut AttackManager,
     game_info: &mut GameInfo,
-    world: &mut SubWorld, commands: &mut CommandBuffer,
+    world: &World, commands: &mut CommandBuffer,
 ) {
     use RecapturedFighterState::*;
     const DANGLE: i32 = ANGLE * ONE / ANGLE_DIV;
@@ -301,7 +300,7 @@ pub fn do_recapture_fighter(
     match me.state {
         Rotate => {
             let done = {
-                let posture = <&mut Posture>::query().get_mut(world, entity).unwrap();
+                let mut posture = world.get::<&mut Posture>(entity).unwrap();
                 let angle = &mut posture.1;
                 *angle += DANGLE;
                 if *angle >= ANGLE * ONE * 4 && attack_manager.is_no_attacker() {
@@ -315,15 +314,15 @@ pub fn do_recapture_fighter(
                 me.state = SlideHorz;
                 //accessor.push_event(EventType::MovePlayerHomePos);
 
-                let player = <&mut Player>::query().get_mut(world, me.player_entity).unwrap();
+                let mut player = world.get::<&mut Player>(me.player_entity).unwrap();
                 if player.state != PlayerState::Dead {
                     player.state = PlayerState::MoveHomePos;
                 }
             }
         }
         SlideHorz => {
-            let player_living = <&Player>::query().get(world, me.player_entity).unwrap().state != PlayerState::Dead;
-            let posture = <&mut Posture>::query().get_mut(world, entity).unwrap();
+            let player_living = world.get::<&Player>(me.player_entity).unwrap().state != PlayerState::Dead;
+            let mut posture = world.get::<&mut Posture>(entity).unwrap();
             let pos = &mut posture.0;
             let x = CENTER_X + if player_living { 8 * ONE } else { 0 };
             pos.x += clamp(x - pos.x, -SPEED, SPEED);
@@ -333,19 +332,18 @@ pub fn do_recapture_fighter(
         }
         SlideDown => {
             let done = {
-                let posture = <&mut Posture>::query().get_mut(world, entity).unwrap();
+                let mut posture = world.get::<&mut Posture>(entity).unwrap();
                 let pos = &mut posture.0;
                 pos.y += clamp(PLAYER_Y - pos.y, -SPEED, SPEED);
                 pos.y == PLAYER_Y
             };
             if done {
-                let (mut subworld1, mut subworld2) = world.split::<&mut Player>();
-                let player = <&mut Player>::query().get_mut(&mut subworld1, me.player_entity).unwrap();
-                let dual = set_player_recapture_done(player, me.player_entity, &mut subworld2, commands);
+                let mut player = world.get::<&mut Player>(me.player_entity).unwrap();
+                let dual = set_player_recapture_done(&mut player, me.player_entity, world, commands);
                 //accessor.push_event(EventType::RecaptureEnded(true));
                 game_info.end_recapturing(dual);
                 attack_manager.pause(false);
-                commands.remove(entity);
+                commands.despawn(entity);
 
                 me.state = Done;
             }

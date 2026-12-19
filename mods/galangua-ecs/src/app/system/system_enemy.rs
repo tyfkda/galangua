@@ -1,6 +1,4 @@
-use legion::systems::CommandBuffer;
-use legion::world::SubWorld;
-use legion::*;
+use hecs::{CommandBuffer, Entity, World};
 use rand::{RngExt, SeedableRng};
 use rand_xoshiro::Xoshiro128Plus;
 
@@ -88,22 +86,21 @@ pub fn set_enemy_damage(
     eneshot_spawner: &mut EneShotSpawner,
     sound_queue: &mut SoundQueue,
     game_info: &mut GameInfo,
-    world: &mut SubWorld,
+    world: &World,
     commands: &mut CommandBuffer,
 ) -> bool {
     let point = match enemy_type {
         EnemyType::Owl => {
-            let (mut subworld1, mut subworld2) = world.split::<&mut Owl>();
-            let owl = <&mut Owl>::query().get_mut(&mut subworld1, entity).unwrap();
+            let mut owl = world.get::<&mut Owl>(entity).unwrap();
             set_owl_damage(
-                owl, entity, power, player_entity, attack_manager, eneshot_spawner, star_manager,
-                sound_queue, game_info, &mut subworld2, commands)
+                &mut owl, entity, power, player_entity, attack_manager, eneshot_spawner, star_manager,
+                sound_queue, game_info, world, commands)
         }
         _ => {
-            let is_formation = <&Zako>::query().get(world, entity).unwrap().state == ZakoState::Formation;
+            let is_formation = world.get::<&Zako>(entity).unwrap().state == ZakoState::Formation;
             let point = calc_zako_point(enemy_type, is_formation);
             assert!(point > 0);
-            commands.remove(entity);
+            commands.despawn(entity);
             if enemy_type == EnemyType::CapturedFighter {
                 sound_queue.push_play_se(CH_JINGLE, SE_BOMB_CAPTURED);
                 game_info.captured_fighter_destroyed();
@@ -114,7 +111,7 @@ pub fn set_enemy_damage(
         }
     };
     if point > 0 {
-        let posture = <&Posture>::query().get(world, entity).unwrap();
+        let posture = world.get::<&Posture>(entity).unwrap();
 
         if let Some(point_type) = to_earned_point_type(point) {
             create_earned_piont_effect(point_type, &posture.0, commands);
@@ -138,13 +135,16 @@ pub fn do_move_zako(
     enemy: &mut Enemy, speed: &mut Speed,
     formation: &Formation, eneshot_spawner: &mut EneShotSpawner,
     sound_queue: &mut SoundQueue, game_info: &mut GameInfo,
-    world: &mut SubWorld, commands: &mut CommandBuffer,
+    world: &World, commands: &mut CommandBuffer,
 ) {
     match zako.state {
         ZakoState::Appearance => {
             let mut accessor = EneBaseAccessorImpl::new(formation, eneshot_spawner, game_info.stage);
-            let posture = <&mut Posture>::query().get_mut(world, entity).unwrap();
-            if !zako.base.update_trajectory(posture, speed, &mut accessor) {
+            let cont = {
+                let mut posture = world.get::<&mut Posture>(entity).unwrap();
+                zako.base.update_trajectory(&mut posture, speed, &mut accessor)
+            };
+            if !cont {
                 zako.base.traj = None;
                 if enemy.formation_index.1 >= Y_COUNT as u8 {  // Assault
                     zako.base.set_assault(speed, world);
@@ -155,7 +155,7 @@ pub fn do_move_zako(
             }
         }
         ZakoState::Formation => {
-            let posture = <&mut Posture>::query().get_mut(world, entity).unwrap();
+            let mut posture = world.get::<&mut Posture>(entity).unwrap();
             posture.0 = formation.pos(&enemy.formation_index);
 
             let ang = ANGLE * ONE / 128;
@@ -163,32 +163,32 @@ pub fn do_move_zako(
         }
         ZakoState::Attack(t) => {
             let mut accessor = EneBaseAccessorImpl::new(formation, eneshot_spawner, game_info.stage);
-            let posture = <&mut Posture>::query().get_mut(world, entity).unwrap();
+            let mut posture = world.get::<&mut Posture>(entity).unwrap();
             zako.base.update_attack(&posture.0, true, &mut accessor);
             match t {
                 ZakoAttackType::BeeAttack => {
-                    update_bee_attack(zako, enemy, posture, speed, formation, eneshot_spawner, game_info);
+                    update_bee_attack(zako, enemy, &mut posture, speed, formation, eneshot_spawner, game_info);
                 }
                 ZakoAttackType::Traj => {
-                    update_attack_traj(zako, enemy, posture, speed, formation, eneshot_spawner, sound_queue, game_info, entity, commands);
+                    update_attack_traj(zako, enemy, &mut posture, speed, formation, eneshot_spawner, sound_queue, game_info, entity, commands);
                 }
             }
         }
         ZakoState::MoveToFormation => {
-            let posture = <&mut Posture>::query().get_mut(world, entity).unwrap();
-            let result = move_to_formation(posture, speed, &enemy.formation_index, formation);
-            forward(posture, speed);
+            let mut posture = world.get::<&mut Posture>(entity).unwrap();
+            let result = move_to_formation(&mut posture, speed, &enemy.formation_index, formation);
+            forward(&mut posture, speed);
             if result {
                 zako.state = ZakoState::Formation;
                 enemy.is_formation = true;
             }
         }
         ZakoState::Assault(phase) => {
-            let posture = <&mut Posture>::query().get_mut(world, entity).unwrap();
-            if let Some(new_phase) = zako.base.update_assault(posture, phase, entity, game_info, commands) {
+            let mut posture = world.get::<&mut Posture>(entity).unwrap();
+            if let Some(new_phase) = zako.base.update_assault(&mut posture, phase, entity, game_info, commands) {
                 zako.state = ZakoState::Assault(new_phase);
             }
-            forward(posture, speed);
+            forward(&mut posture, speed);
         }
         ZakoState::Troop => {
             // Controlled by leader.
@@ -239,7 +239,7 @@ fn update_attack_traj(zako: &mut Zako, enemy: &Enemy, posture: &mut Posture, spe
     if !zako.base.update_trajectory(posture, speed, &mut accessor) {
         zako.base.traj = None;
         if enemy.enemy_type == EnemyType::CapturedFighter {
-            commands.remove(entity);
+            commands.despawn(entity);
             game_info.decrement_alive_enemy();
         } else if game_info.is_rush() {
             // Rush mode: Continue attacking
@@ -287,7 +287,7 @@ pub fn do_animate_zako(enemy_type: EnemyType, sprite: &mut SpriteDrawable, frame
 pub fn do_move_eneshot(shot: &EneShot, posture: &mut Posture, entity: Entity, commands: &mut CommandBuffer) {
     posture.0 += &shot.0;
     if out_of_screen(&posture.0) {
-        commands.remove(entity);
+        commands.despawn(entity);
     }
 }
 
@@ -365,7 +365,7 @@ impl EnemyBase {
             }
             /*1 |*/ _ => {
                 if pos.y >= (HEIGHT + 8) * ONE {
-                    commands.remove(entity);
+                    commands.despawn(entity);
                     game_info.decrement_alive_enemy();
                 }
             }
@@ -402,7 +402,7 @@ impl EnemyBase {
         self.traj = Some(traj);
     }
 
-    pub fn set_assault(&mut self, speed: &mut Speed, world: &SubWorld) {
+    pub fn set_assault(&mut self, speed: &mut Speed, world: &World) {
         let target_pos = enum_player_target_pos(world);
 
         let mut rng = Xoshiro128Plus::from_seed(rand::rng().random());

@@ -1,5 +1,4 @@
-use legion::systems::CommandBuffer;
-use legion::*;
+use hecs::{CommandBuffer, Entity};
 
 use galangua_common::app::game::effect_table::*;
 use galangua_common::app::game::{EarnedPointType, EnemyType};
@@ -20,7 +19,7 @@ pub fn update_seqanime(anime: &mut SequentialSpriteAnime, drawable: Option<&mut 
 
         // Add SpriteDrawable component.
         if drawable.is_none() {
-            commands.add_component(entity, SpriteDrawable { sprite_name: anime.sprites[0], offset: anime.offset });
+            commands.insert_one(entity, SpriteDrawable { sprite_name: anime.sprites[0], offset: anime.offset });
         }
     }
 
@@ -29,7 +28,7 @@ pub fn update_seqanime(anime: &mut SequentialSpriteAnime, drawable: Option<&mut 
         anime.count = 0;
         anime.sprites = &anime.sprites[1..];
         if anime.sprites.is_empty() {
-            commands.remove(entity);
+            commands.despawn(entity);
             return;
         }
         drawable.unwrap().sprite_name = anime.sprites[0];
@@ -53,7 +52,7 @@ pub fn create_flash_enemy_effect(
     let anime_table = FLASH_ENEMY_ANIME_TABLE[enemy_type as usize];
     let sprite_name = anime_table[0];
     let offset = Vec2I::new(-8, -8);
-    commands.push((
+    commands.spawn((
         Posture(*pos, angle),
         new_seqanime(anime_table, offset, FLASH_ENEMY_FRAME, 0),
         SpriteDrawable { sprite_name, offset },
@@ -66,7 +65,7 @@ pub fn create_enemy_explosion_effect(
     assert!(delay > 0);
     let anime_table = &ENEMY_EXPLOSION_SPRITE_TABLE;
     let offset = Vec2I::new(-16, -16);
-    commands.push((
+    commands.spawn((
         Posture(*pos, 0),
         new_seqanime(anime_table, offset, ENEMY_EXPLOSION_FRAME, delay),
     ));
@@ -78,7 +77,7 @@ pub fn create_player_explosion_effect(
     let anime_table = &PLAYER_EXPLOSION_SPRITE_TABLE;
     let sprite_name = anime_table[0];
     let offset = Vec2I::new(-16, -16);
-    commands.push((
+    commands.spawn((
         Posture(*pos, 0),
         new_seqanime(anime_table, offset, PLAYER_EXPLOSION_FRAME, 0),
         SpriteDrawable { sprite_name, offset },
@@ -93,7 +92,7 @@ pub fn create_earned_piont_effect(
     let anime_table = &EARNED_POINT_SPRITE_TABLE[point_type as usize];
     let sprite_name = anime_table[0];
     let offset = Vec2I::new(-8, -4);
-    commands.push((
+    commands.spawn((
         Posture(*pos, 0),
         new_seqanime(anime_table, offset, EARNED_POINT_FRAME, 0),
         SpriteDrawable { sprite_name, offset },

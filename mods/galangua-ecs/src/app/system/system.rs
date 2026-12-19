@@ -1,6 +1,4 @@
-use legion::systems::CommandBuffer;
-use legion::world::SubWorld;
-use legion::*;
+use hecs::{CommandBuffer, Entity, World};
 
 use galangua_common::app::consts::*;
 use galangua_common::app::game::appearance_manager::Accessor as AppearanceManagerAccessor;
@@ -25,20 +23,16 @@ use super::system_enemy::*;
 use super::system_owl::*;
 use super::system_player::*;
 
-#[system]
-#[write_component(Player)]
-#[write_component(Posture)]
-#[read_component(EneShot)]
 pub fn update_game_controller(
-    world: &mut SubWorld,
-    #[resource] game_info: &mut GameInfo,
-    #[resource] stage_indicator: &mut StageIndicator,
-    #[resource] formation: &mut Formation,
-    #[resource] appearance_manager: &mut AppearanceManager,
-    #[resource] attack_manager: &mut AttackManager,
-    #[resource] eneshot_spawner: &mut EneShotSpawner,
-    #[resource] star_manager: &mut StarManager,
-    #[resource] sound_queue: &mut SoundQueue,
+    world: &World,
+    game_info: &mut GameInfo,
+    stage_indicator: &mut StageIndicator,
+    formation: &mut Formation,
+    appearance_manager: &mut AppearanceManager,
+    attack_manager: &mut AttackManager,
+    eneshot_spawner: &mut EneShotSpawner,
+    star_manager: &mut StarManager,
+    sound_queue: &mut SoundQueue,
     commands: &mut CommandBuffer,
 ) {
     game_info.update(
@@ -46,41 +40,50 @@ pub fn update_game_controller(
         eneshot_spawner, star_manager, sound_queue, world, commands);
 }
 
-#[system(for_each)]
-#[write_component(Posture)]
 pub fn move_player(
-    player: &mut Player, entity: &Entity,
-    #[resource] pad: &Pad,
-    #[resource] game_info: &mut GameInfo,
-    #[resource] attack_manager: &mut AttackManager,
-    world: &mut SubWorld, commands: &mut CommandBuffer,
+    world: &World,
+    pad: &Pad,
+    game_info: &mut GameInfo,
+    attack_manager: &mut AttackManager,
+    commands: &mut CommandBuffer,
 ) {
-    do_move_player(player, pad, *entity, game_info, attack_manager, world, commands);
-}
-
-#[system(for_each)]
-#[read_component(MyShot)]
-pub fn fire_myshot(player: &Player, posture: &Posture, entity: &Entity, world: &mut SubWorld, #[resource] pad: &Pad, #[resource] sound_queue: &mut SoundQueue, commands: &mut CommandBuffer) {
-    let shot_count = <&MyShot>::query().iter(world).count();
-    if pad.is_trigger(PadBit::A) && shot_count < 2 && do_fire_myshot(player, posture, *entity, commands) {
-        sound_queue.push_play_se(CH_SHOT, SE_MYSHOT);
+    for (entity, player) in world.query::<(Entity, &mut Player)>().iter() {
+        do_move_player(player, pad, entity, game_info, attack_manager, world, commands);
     }
 }
 
-#[system(for_each)]
-#[write_component(Posture)]
-pub fn move_myshot(shot: &MyShot, entity: &Entity, world: &mut SubWorld, commands: &mut CommandBuffer) {
-    do_move_myshot(shot, *entity, world, commands);
+pub fn fire_myshot(
+    world: &World,
+    pad: &Pad,
+    sound_queue: &mut SoundQueue,
+    commands: &mut CommandBuffer,
+) {
+    for (entity, player, posture) in world.query::<(Entity, &Player, &Posture)>().iter() {
+        let shot_count = world.query::<&MyShot>().iter().count();
+        if pad.is_trigger(PadBit::A) && shot_count < 2 && do_fire_myshot(player, posture, entity, world, commands) {
+            sound_queue.push_play_se(CH_SHOT, SE_MYSHOT);
+        }
+    }
 }
 
-#[system]
-pub fn move_formation(#[resource] formation: &mut Formation) {
+pub fn move_myshot(world: &World, commands: &mut CommandBuffer) {
+    for (entity, shot) in world.query::<(Entity, &MyShot)>().iter() {
+        do_move_myshot(shot, entity, world, commands);
+    }
+}
+
+pub fn move_formation(formation: &mut Formation) {
     formation.update();
 }
 
-#[system]
-#[read_component(Enemy)]
-pub fn run_appearance_manager(world: &mut SubWorld, #[resource] appearance_manager: &mut AppearanceManager, #[resource] attack_manager: &mut AttackManager, #[resource] formation: &mut Formation, #[resource] game_info: &mut GameInfo, commands: &mut CommandBuffer) {
+pub fn run_appearance_manager(
+    world: &World,
+    appearance_manager: &mut AppearanceManager,
+    attack_manager: &mut AttackManager,
+    formation: &mut Formation,
+    game_info: &mut GameInfo,
+    commands: &mut CommandBuffer,
+) {
     if appearance_manager.done {
         return;
     }
@@ -104,10 +107,10 @@ pub fn run_appearance_manager(world: &mut SubWorld, #[resource] appearance_manag
             if e.enemy_type != EnemyType::Owl {
                 let base = EnemyBase::new(Some(e.traj));
                 let zako = Zako { base, state: ZakoState::Appearance };
-                commands.push((enemy, zako, posture, speed, coll_rect, drawable));
+                commands.spawn((enemy, zako, posture, speed, coll_rect, drawable));
             } else {
                 let owl = create_owl(e.traj);
-                commands.push((enemy, owl, posture, speed, coll_rect, drawable));
+                commands.spawn((enemy, owl, posture, speed, coll_rect, drawable));
             }
             game_info.alive_enemy_count += 1;
         });
@@ -119,38 +122,36 @@ pub fn run_appearance_manager(world: &mut SubWorld, #[resource] appearance_manag
     }
 }
 
-struct SysAppearanceManagerAccessor<'a, 'b>(&'a mut SubWorld<'b>);
-impl<'a, 'b> AppearanceManagerAccessor for SysAppearanceManagerAccessor<'a, 'b> {
+struct SysAppearanceManagerAccessor<'a>(&'a World);
+impl<'a> AppearanceManagerAccessor for SysAppearanceManagerAccessor<'a> {
     fn is_stationary(&self) -> bool {
-        <&Enemy>::query().iter(self.0)
+        self.0.query::<&Enemy>().iter()
             .all(|x| x.is_formation)
     }
 }
 
-#[system]
-#[write_component(Zako)]
-#[write_component(Owl)]
-#[write_component(Enemy)]
-#[write_component(Posture)]
-#[write_component(Speed)]
-#[read_component(Player)]
-pub fn run_attack_manager(world: &mut SubWorld, #[resource] attack_manager: &mut AttackManager, #[resource] sound_queue: &mut SoundQueue, #[resource] game_info: &mut GameInfo, commands: &mut CommandBuffer) {
+pub fn run_attack_manager(
+    world: &World,
+    attack_manager: &mut AttackManager,
+    sound_queue: &mut SoundQueue,
+    game_info: &mut GameInfo,
+    commands: &mut CommandBuffer,
+) {
     let result = {
         let accessor = SysAttackManagerAccessor(world, game_info);
         attack_manager.update(&accessor)
     };
     if let Some((fi, capture_attack)) = result {
         let get_player_pos = || {
-            if let Some((_player, posture)) = <(&Player, &Posture)>::query().iter(world).next() {
-                return Some(posture.0);
-            }
-            None
+            world.query::<(&Player, &Posture)>().iter()
+                .next()
+                .map(|(_player, posture)| posture.0)
         };
 
-        let entity_opt = <(&Enemy, Option<&Owl>, Entity)>::query().iter(world)
-            .find_map(|(enemy, owl, entity)| {
+        let entity_opt = world.query::<(Entity, &Enemy, Option<&Owl>)>().iter()
+            .find_map(|(entity, enemy, owl)| {
                 if enemy.formation_index == fi {
-                    Some((*entity, owl.is_some()))
+                    Some((entity, owl.is_some()))
                 } else {
                     None
                 }
@@ -158,30 +159,26 @@ pub fn run_attack_manager(world: &mut SubWorld, #[resource] attack_manager: &mut
         if let Some((entity, is_owl)) = entity_opt {
             if is_owl {
                 let player_pos = get_player_pos().unwrap();
-                let (mut subworld1, mut subworld2) = world.split::<(&mut Owl, &mut Speed)>();
-                let (owl, speed) = <(&mut Owl, &mut Speed)>::query().get_mut(&mut subworld1, entity).unwrap();
-                owl_start_attack(owl, capture_attack, speed, &player_pos, entity, sound_queue, &mut subworld2, commands);
+                let mut owl = world.get::<&mut Owl>(entity).unwrap();
+                let mut speed = world.get::<&mut Speed>(entity).unwrap();
+                owl_start_attack(&mut owl, capture_attack, &mut speed, &player_pos, entity, sound_queue, world, commands);
                 if capture_attack {
                     game_info.capture_state = CaptureState::CaptureAttacking;
                     game_info.capture_enemy_fi = fi;
                 }
             } else {
-                let (zako, enemy, posture) = <(&mut Zako, &mut Enemy, &mut Posture)>::query().get_mut(world, entity).unwrap();
-                zako_start_attack(zako, enemy, posture, sound_queue);
+                let mut zako = world.get::<&mut Zako>(entity).unwrap();
+                let mut enemy = world.get::<&mut Enemy>(entity).unwrap();
+                let posture = world.get::<&Posture>(entity).unwrap();
+                zako_start_attack(&mut zako, &mut enemy, &posture, sound_queue);
             }
             attack_manager.put_attacker(&fi);
         }
     }
 }
 
-struct SysAttackManagerAccessor<'a, 'b>(&'a mut SubWorld<'b>, &'a GameInfo);
-impl<'a, 'b> SysAttackManagerAccessor<'a, 'b> {
-    fn get_enemy_at(&self, formation_index: &FormationIndex) -> Option<&Enemy> {
-        <&Enemy>::query().iter(self.0)
-            .find(|enemy| enemy.formation_index == *formation_index)
-    }
-}
-impl<'a, 'b> AttackManagerAccessor for SysAttackManagerAccessor<'a, 'b> {
+struct SysAttackManagerAccessor<'a>(&'a World, &'a GameInfo);
+impl<'a> AttackManagerAccessor for SysAttackManagerAccessor<'a> {
     fn can_capture_attack(&self) -> bool { self.1.can_capture_attack() }
     fn captured_fighter_index(&self) -> Option<FormationIndex> {
         match self.1.capture_state {
@@ -194,138 +191,110 @@ impl<'a, 'b> AttackManagerAccessor for SysAttackManagerAccessor<'a, 'b> {
         }
     }
     fn is_enemy_live_at(&self, formation_index: &FormationIndex) -> bool {
-        self.get_enemy_at(formation_index).is_some()
+        self.0.query::<&Enemy>().iter()
+            .any(|enemy| enemy.formation_index == *formation_index)
     }
     fn is_enemy_formation_at(&self, formation_index: &FormationIndex) -> bool {
-        if let Some(enemy) = self.get_enemy_at(formation_index) {
-            enemy.is_formation
-        } else {
-            false
-        }
+        self.0.query::<&Enemy>().iter()
+            .find(|enemy| enemy.formation_index == *formation_index)
+            .map_or(false, |enemy| enemy.is_formation)
     }
 }
 
-#[system(for_each)]
-#[read_component(Player)]
-#[write_component(Posture)]
 pub fn move_zako(
-    enemy: &mut Enemy, zako: &mut Zako, speed: &mut Speed, entity: &Entity,
-    world: &mut SubWorld,
-    #[resource] formation: &Formation,
-    #[resource] eneshot_spawner: &mut EneShotSpawner,
-    #[resource] sound_queue: &mut SoundQueue,
-    #[resource] game_info: &mut GameInfo,
+    world: &World,
+    formation: &Formation,
+    eneshot_spawner: &mut EneShotSpawner,
+    sound_queue: &mut SoundQueue,
+    game_info: &mut GameInfo,
     commands: &mut CommandBuffer,
 ) {
-    do_move_zako(zako, *entity, enemy, speed, formation, eneshot_spawner, sound_queue, game_info, world, commands);
+    for (entity, enemy, zako, speed) in world.query::<(Entity, &mut Enemy, &mut Zako, &mut Speed)>().iter() {
+        do_move_zako(zako, entity, enemy, speed, formation, eneshot_spawner, sound_queue, game_info, world, commands);
+    }
 }
 
-#[system(for_each)]
-pub fn animate_zako(
-    enemy: &mut Enemy, _zako: &Zako, sprite: &mut SpriteDrawable,
-    #[resource] game_info: &mut GameInfo,
-) {
-    do_animate_zako(enemy.enemy_type, sprite, game_info.frame_count);
+pub fn animate_zako(world: &World, game_info: &GameInfo) {
+    for (enemy, _zako, sprite) in world.query::<(&Enemy, &Zako, &mut SpriteDrawable)>().iter() {
+        do_animate_zako(enemy.enemy_type, sprite, game_info.frame_count);
+    }
 }
 
-#[system(for_each)]
-#[read_component(Player)]
-#[write_component(TractorBeam)]
-#[write_component(Enemy)]
-#[write_component(Zako)]
-#[write_component(Posture)]
-#[write_component(Troops)]
 pub fn move_owl(
-    owl: &mut Owl, speed: &mut Speed, entity: &Entity,
-    #[resource] formation: &Formation,
-    #[resource] eneshot_spawner: &mut EneShotSpawner,
-    #[resource] sound_queue: &mut SoundQueue,
-    #[resource] game_info: &mut GameInfo,
-    world: &mut SubWorld, commands: &mut CommandBuffer,
+    world: &World,
+    formation: &Formation,
+    eneshot_spawner: &mut EneShotSpawner,
+    sound_queue: &mut SoundQueue,
+    game_info: &mut GameInfo,
+    commands: &mut CommandBuffer,
 ) {
-    do_move_owl(owl, *entity, speed, formation, eneshot_spawner, sound_queue, game_info, world, commands);
+    for (entity, owl, speed) in world.query::<(Entity, &mut Owl, &mut Speed)>().iter() {
+        do_move_owl(owl, entity, speed, formation, eneshot_spawner, sound_queue, game_info, world, commands);
+    }
 }
 
-#[system(for_each)]
-pub fn animate_owl(
-    owl: &Owl, sprite: &mut SpriteDrawable,
-    #[resource] game_info: &mut GameInfo,
-) {
-    do_animate_owl(owl, sprite, game_info.frame_count);
+pub fn animate_owl(world: &World, game_info: &GameInfo) {
+    for (owl, sprite) in world.query::<(&Owl, &mut SpriteDrawable)>().iter() {
+        do_animate_owl(owl, sprite, game_info.frame_count);
+    }
 }
 
-#[system(for_each)]
-#[write_component(Posture)]
-pub fn move_troops(troops: &mut Troops, owl: &mut Owl, entity: &Entity, world: &mut SubWorld) {
-    update_troops(troops, *entity, owl, world);
+pub fn move_troops(world: &World) {
+    for (entity, troops, owl) in world.query::<(Entity, &mut Troops, &mut Owl)>().iter() {
+        update_troops(troops, entity, owl, world);
+    }
 }
 
-#[system(for_each)]
-#[write_component(Player)]
-#[write_component(Posture)]
-#[write_component(SpriteColor)]
 pub fn move_tractor_beam(
-    tractor_beam: &mut TractorBeam, owl: &mut Owl, enemy: &Enemy, entity: &Entity,
-    #[resource] game_info: &mut GameInfo,
-    #[resource] star_manager: &mut StarManager,
-    #[resource] attack_manager: &mut AttackManager,
-    #[resource] sound_queue: &mut SoundQueue,
-    world: &mut SubWorld, commands: &mut CommandBuffer,
+    world: &World,
+    game_info: &mut GameInfo,
+    star_manager: &mut StarManager,
+    attack_manager: &mut AttackManager,
+    sound_queue: &mut SoundQueue,
+    commands: &mut CommandBuffer,
 ) {
-    do_move_tractor_beam(tractor_beam, *entity, owl, enemy, game_info, star_manager, attack_manager, sound_queue, world, commands);
+    for (entity, tractor_beam, owl, enemy) in world.query::<(Entity, &mut TractorBeam, &mut Owl, &Enemy)>().iter() {
+        do_move_tractor_beam(tractor_beam, entity, owl, enemy, game_info, star_manager, attack_manager, sound_queue, world, commands);
+    }
 }
 
-#[system]
-#[read_component(Player)]
-#[read_component(Posture)]
-#[read_component(EneShot)]
-pub fn spawn_eneshot(world: &SubWorld, #[resource] eneshot_spawner: &mut EneShotSpawner, #[resource] game_info: &GameInfo, commands: &mut CommandBuffer) {
+pub fn spawn_eneshot(world: &World, eneshot_spawner: &mut EneShotSpawner, game_info: &GameInfo, commands: &mut CommandBuffer) {
     eneshot_spawner.update(game_info, world, commands);
 }
 
-#[system(for_each)]
-pub fn move_eneshot(shot: &mut EneShot, posture: &mut Posture, entity: &Entity, commands: &mut CommandBuffer) {
-    do_move_eneshot(shot, posture, *entity, commands);
+pub fn move_eneshot(world: &World, commands: &mut CommandBuffer) {
+    for (entity, shot, posture) in world.query::<(Entity, &mut EneShot, &mut Posture)>().iter() {
+        do_move_eneshot(shot, posture, entity, commands);
+    }
 }
 
-#[system]
-#[read_component(MyShot)]
-#[read_component(Posture)]
-#[read_component(CollRect)]
-#[read_component(Zako)]
-#[write_component(Enemy)]
-#[write_component(Owl)]
-#[write_component(TractorBeam)]
-#[write_component(Troops)]
-#[write_component(SpriteDrawable)]
-#[write_component(Player)]
 pub fn coll_check_myshot_enemy(
-    world: &mut SubWorld,
-    #[resource] star_manager: &mut StarManager,
-    #[resource] attack_manager: &mut AttackManager,
-    #[resource] eneshot_spawner: &mut EneShotSpawner,
-    #[resource] sound_queue: &mut SoundQueue,
-    #[resource] game_info: &mut GameInfo,
+    world: &World,
+    star_manager: &mut StarManager,
+    attack_manager: &mut AttackManager,
+    eneshot_spawner: &mut EneShotSpawner,
+    sound_queue: &mut SoundQueue,
+    game_info: &mut GameInfo,
     commands: &mut CommandBuffer,
 ) {
     let mut colls: Vec<(Entity, Entity)> = Vec::new();
-    for (shot, shot_pos, shot_coll_rect, shot_entity) in <(&MyShot, &Posture, &CollRect, Entity)>::query().iter(world) {
+    for (shot_entity, shot, shot_pos, shot_coll_rect) in world.query::<(Entity, &MyShot, &Posture, &CollRect)>().iter() {
         let shot_collboxes = [
             Some(pos_to_coll_box(&shot_pos.0, shot_coll_rect)),
-            shot.dual.map(|dual| pos_to_coll_box(&<&Posture>::query().get(world, dual).unwrap().0, shot_coll_rect)),
+            shot.dual.map(|dual| pos_to_coll_box(&world.get::<&Posture>(dual).unwrap().0, shot_coll_rect)),
         ];
         let mut hit = false;
         for shot_collbox in shot_collboxes.iter().flatten() {
-            for (_enemy, enemy_pos, enemy_coll_rect, enemy_entity) in <(&Enemy, &Posture, &CollRect, Entity)>::query().iter(world) {
+            for (enemy_entity, _enemy, enemy_pos, enemy_coll_rect) in world.query::<(Entity, &Enemy, &Posture, &CollRect)>().iter() {
                 let enemy_collbox = CollBox { top_left: &round_vec(&enemy_pos.0) + &enemy_coll_rect.offset, size: enemy_coll_rect.size };
                 if shot_collbox.check_collision(&enemy_collbox) {
-                    colls.push((*enemy_entity, shot.player_entity));
+                    colls.push((enemy_entity, shot.player_entity));
                     hit = true;
                     break;
                 }
             }
             if hit {
-                delete_myshot(shot, *shot_entity, commands);
+                delete_myshot(shot, shot_entity, commands);
             }
         }
     }
@@ -335,7 +304,7 @@ pub fn coll_check_myshot_enemy(
         if destroyed.contains(&enemy_entity) {
             continue;
         }
-        let enemy_type = <&Enemy>::query().get(world, enemy_entity).unwrap().enemy_type;
+        let enemy_type = world.get::<&Enemy>(enemy_entity).unwrap().enemy_type;
         if set_enemy_damage(
             enemy_type, enemy_entity, 1, player_entity, star_manager, attack_manager, eneshot_spawner,
             sound_queue, game_info, world, commands)
@@ -345,39 +314,28 @@ pub fn coll_check_myshot_enemy(
     }
 }
 
-#[system]
-#[read_component(CollRect)]
-#[read_component(Zako)]
-#[write_component(Posture)]
-#[write_component(Player)]
-#[write_component(Enemy)]
-#[write_component(Owl)]
-#[write_component(TractorBeam)]
-#[write_component(Troops)]
-#[write_component(SpriteDrawable)]
-#[write_component(Player)]
 pub fn coll_check_player_enemy(
-    world: &mut SubWorld,
-    #[resource] star_manager: &mut StarManager,
-    #[resource] appearance_manager: &mut AppearanceManager,
-    #[resource] attack_manager: &mut AttackManager,
-    #[resource] sound_queue: &mut SoundQueue,
-    #[resource] eneshot_spawner: &mut EneShotSpawner,
-    #[resource] game_info: &mut GameInfo,
+    world: &World,
+    star_manager: &mut StarManager,
+    appearance_manager: &mut AppearanceManager,
+    attack_manager: &mut AttackManager,
+    sound_queue: &mut SoundQueue,
+    eneshot_spawner: &mut EneShotSpawner,
+    game_info: &mut GameInfo,
     commands: &mut CommandBuffer,
 ) {
     let mut colls: Vec<(Entity, Vec2I, bool, Entity)> = Vec::new();
-    for (player, player_pos, player_coll_rect, player_entity) in <(&Player, &Posture, &CollRect, Entity)>::query().iter(world) {
+    for (player_entity, player, player_pos, player_coll_rect) in world.query::<(Entity, &Player, &Posture, &CollRect)>().iter() {
         let player_poses = [
             Some(player_pos.0),
-            player.dual.map(|dual| <&Posture>::query().get(world, dual).unwrap().0),
+            player.dual.map(|dual| world.get::<&Posture>(dual).unwrap().0),
         ];
         for (i, pl_pos) in player_poses.iter().flatten().enumerate() {
             let player_collbox = pos_to_coll_box(pl_pos, player_coll_rect);
-            for (_enemy, enemy_pos, enemy_coll_rect, enemy_entity) in <(&Enemy, &Posture, &CollRect, Entity)>::query().iter(world) {
+            for (enemy_entity, _enemy, enemy_pos, enemy_coll_rect) in world.query::<(Entity, &Enemy, &Posture, &CollRect)>().iter() {
                 let enemy_collbox = CollBox { top_left: &round_vec(&enemy_pos.0) + &enemy_coll_rect.offset, size: enemy_coll_rect.size };
                 if player_collbox.check_collision(&enemy_collbox) {
-                    colls.push((*player_entity, *pl_pos, i != 0, *enemy_entity));
+                    colls.push((player_entity, *pl_pos, i != 0, enemy_entity));
                     break;
                 }
             }
@@ -385,16 +343,15 @@ pub fn coll_check_player_enemy(
     }
 
     for (player_entity, pl_pos, dual, enemy_entity) in colls {
-        let enemy_type = <&Enemy>::query().get(world, enemy_entity).unwrap().enemy_type;
+        let enemy_type = world.get::<&Enemy>(enemy_entity).unwrap().enemy_type;
         set_enemy_damage(
             enemy_type, enemy_entity, 100, player_entity, star_manager, attack_manager, eneshot_spawner,
             sound_queue, game_info, world, commands);
 
         create_player_explosion_effect(&pl_pos, commands);
 
-        let (mut subworld1, mut subworld2) = world.split::<&mut Player>();
-        let player = <&mut Player>::query().get_mut(&mut subworld1, player_entity).unwrap();
-        set_damage_to_player(player, dual, player_entity, game_info, star_manager, appearance_manager, attack_manager, sound_queue, &mut subworld2, commands);
+        let mut player = world.get::<&mut Player>(player_entity).unwrap();
+        set_damage_to_player(&mut player, dual, player_entity, game_info, star_manager, appearance_manager, attack_manager, sound_queue, world, commands);
     }
 }
 
@@ -402,7 +359,7 @@ fn set_damage_to_player(
     player: &mut Player, dual: bool, entity: Entity,
     game_info: &mut GameInfo, star_manager: &mut StarManager, appearance_manager: &mut AppearanceManager,
     attack_manager: &mut AttackManager, sound_queue: &mut SoundQueue,
-    world: &mut SubWorld, commands: &mut CommandBuffer,
+    world: &World, commands: &mut CommandBuffer,
 ) {
     let died = crash_player(player, dual, sound_queue, entity, world, commands);
     if died && game_info.capture_state != CaptureState::Recapturing {
@@ -411,33 +368,28 @@ fn set_damage_to_player(
     game_info.crash_player(died, appearance_manager, attack_manager);
 }
 
-#[system]
-#[read_component(EneShot)]
-#[read_component(CollRect)]
-#[write_component(Posture)]
-#[write_component(Player)]
 pub fn coll_check_player_eneshot(
-    world: &mut SubWorld,
-    #[resource] star_manager: &mut StarManager,
-    #[resource] appearance_manager: &mut AppearanceManager,
-    #[resource] attack_manager: &mut AttackManager,
-    #[resource] sound_queue: &mut SoundQueue,
-    #[resource] game_info: &mut GameInfo,
+    world: &World,
+    star_manager: &mut StarManager,
+    appearance_manager: &mut AppearanceManager,
+    attack_manager: &mut AttackManager,
+    sound_queue: &mut SoundQueue,
+    game_info: &mut GameInfo,
     commands: &mut CommandBuffer,
 ) {
     let mut colls: Vec<(Entity, Vec2I, bool)> = Vec::new();
-    for (player, player_pos, player_coll_rect, player_entity) in <(&Player, &Posture, &CollRect, Entity)>::query().iter(world) {
+    for (player_entity, player, player_pos, player_coll_rect) in world.query::<(Entity, &Player, &Posture, &CollRect)>().iter() {
         let player_poses = [
             Some(player_pos.0),
-            player.dual.map(|dual| <&Posture>::query().get(world, dual).unwrap().0),
+            player.dual.map(|dual| world.get::<&Posture>(dual).unwrap().0),
         ];
         for (i, pl_pos) in player_poses.iter().flatten().enumerate() {
             let player_collbox = pos_to_coll_box(pl_pos, player_coll_rect);
-            for (_eneshot, eneshot_pos, eneshot_coll_rect, eneshot_entity) in <(&EneShot, &Posture, &CollRect, Entity)>::query().iter(world) {
+            for (eneshot_entity, _eneshot, eneshot_pos, eneshot_coll_rect) in world.query::<(Entity, &EneShot, &Posture, &CollRect)>().iter() {
                 let enemy_collbox = CollBox { top_left: &round_vec(&eneshot_pos.0) + &eneshot_coll_rect.offset, size: eneshot_coll_rect.size };
                 if player_collbox.check_collision(&enemy_collbox) {
-                    colls.push((*player_entity, *pl_pos, i != 0));
-                    commands.remove(*eneshot_entity);
+                    colls.push((player_entity, *pl_pos, i != 0));
+                    commands.despawn(eneshot_entity);
                     break;
                 }
             }
@@ -447,39 +399,32 @@ pub fn coll_check_player_eneshot(
     for (player_entity, pl_pos, dual) in colls {
         create_player_explosion_effect(&pl_pos, commands);
 
-        let (mut subworld1, mut subworld2) = world.split::<&mut Player>();
-        let player = <&mut Player>::query().get_mut(&mut subworld1, player_entity).unwrap();
-        set_damage_to_player(player, dual, player_entity, game_info, star_manager, appearance_manager, attack_manager, sound_queue, &mut subworld2, commands);
+        let mut player = world.get::<&mut Player>(player_entity).unwrap();
+        set_damage_to_player(&mut player, dual, player_entity, game_info, star_manager, appearance_manager, attack_manager, sound_queue, world, commands);
     }
 }
 
-#[system(for_each)]
-pub fn move_sequential_anime(anime: &mut SequentialSpriteAnime, drawable: Option<&mut SpriteDrawable>, entity: &Entity, commands: &mut CommandBuffer) {
-    update_seqanime(anime, drawable, *entity, commands);
-}
-
-#[system]
-#[write_component(RecapturedFighter)]
-#[write_component(Player)]
-#[write_component(Posture)]
-pub fn recapture_fighter(world: &mut SubWorld, #[resource] attack_manager: &mut AttackManager, #[resource] game_info: &mut GameInfo, commands: &mut CommandBuffer) {
-    let (mut subworld1, mut subworld2) = world.split::<&mut RecapturedFighter>();
-    for (recaptured_fighter, entity) in <(&mut RecapturedFighter, Entity)>::query().iter_mut(&mut subworld1) {
-        do_recapture_fighter(recaptured_fighter, *entity, attack_manager, game_info, &mut subworld2, commands);
+pub fn move_sequential_anime(world: &World, commands: &mut CommandBuffer) {
+    for (entity, anime, drawable) in world.query::<(Entity, &mut SequentialSpriteAnime, Option<&mut SpriteDrawable>)>().iter() {
+        update_seqanime(anime, drawable, entity, commands);
     }
 }
 
-#[system]
-pub fn move_star(#[resource] star_manager: &mut StarManager) {
+pub fn recapture_fighter(world: &World, attack_manager: &mut AttackManager, game_info: &mut GameInfo, commands: &mut CommandBuffer) {
+    for (entity, recaptured_fighter) in world.query::<(Entity, &mut RecapturedFighter)>().iter() {
+        do_recapture_fighter(recaptured_fighter, entity, attack_manager, game_info, world, commands);
+    }
+}
+
+pub fn move_star(star_manager: &mut StarManager) {
     star_manager.update();
 }
 
 pub fn draw_system(world: &World, resources: &Resources, renderer: &mut impl RendererTrait) {
-    let star_manager = resources.get::<StarManager>().unwrap();
-    star_manager.draw(renderer);
+    resources.star_manager.draw(renderer);
 
     let white = SpriteColor(255, 255, 255);
-    for (posture, drawable, sprite_color_opt) in <(&Posture, &SpriteDrawable, Option<&SpriteColor>)>::query().iter(world) {
+    for (posture, drawable, sprite_color_opt) in world.query::<(&Posture, &SpriteDrawable, Option<&SpriteColor>)>().iter() {
         let pos = &round_vec(&posture.0) + &drawable.offset;
         let angle = quantize_angle(posture.1, ANGLE_DIV);
 
@@ -493,10 +438,9 @@ pub fn draw_system(world: &World, resources: &Resources, renderer: &mut impl Ren
         }
     }
 
-    let stage_indicator = resources.get::<StageIndicator>().unwrap();
-    stage_indicator.draw(renderer);
+    resources.stage_indicator.draw(renderer);
 
-    let game_info = resources.get::<GameInfo>().unwrap();
+    let game_info = &resources.game_info;
     if game_info.left_ship > 0 {
         let disp_count = std::cmp::min(game_info.left_ship - 1, 8);
         renderer.set_sprite_texture_color_mod("rustacean", 255, 255, 255);
