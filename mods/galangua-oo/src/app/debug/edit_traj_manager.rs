@@ -100,7 +100,7 @@ impl EditTrajManager {
                 enemy.set_table_attack(traj_command_vec, flip_x);
             }
         } else {
-            eprintln!("{} load failed", &filename);
+            eprintln!("{} load failed", filename);
         }
     }
 }

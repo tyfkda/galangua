@@ -395,7 +395,7 @@ impl GameManager {
         let ext = if before < EXTEND_FIRST_SCORE {
             EXTEND_FIRST_SCORE
         } else {
-            (before + EXTEND_AFTER_SCORE - 1) / EXTEND_AFTER_SCORE * EXTEND_AFTER_SCORE
+            before.div_ceil(EXTEND_AFTER_SCORE) * EXTEND_AFTER_SCORE
         };
         if before + add >= ext {
             self.extend_ship(system);

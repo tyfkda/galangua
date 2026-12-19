@@ -18,7 +18,7 @@ const ATAN2_SCALE: i32 = 8;  // Assume non-diagonal coordinate
 
 pub static SIN_TABLE: LazyLock<[i32; ANGLE_SIZE]> = LazyLock::new(|| gen_sin_table(0));
 pub static COS_TABLE: LazyLock<[i32; ANGLE_SIZE]> = LazyLock::new(|| gen_sin_table(ANGLE_SIZE / 4));
-static ATAN2_TABLE: LazyLock<[u8; ATAN2_TABLE_LEN]> = LazyLock::new(|| gen_atan2_table());
+static ATAN2_TABLE: LazyLock<[u8; ATAN2_TABLE_LEN]> = LazyLock::new(gen_atan2_table);
 
 fn gen_sin_table(phase: usize) -> [i32; ANGLE as usize] {
     let mut table = [0; ANGLE_SIZE];

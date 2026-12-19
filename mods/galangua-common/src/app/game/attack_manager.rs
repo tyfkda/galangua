@@ -133,14 +133,9 @@ impl AttackManager {
 
     fn pick_captured_fighter_as_attacker(&mut self, accessor: &impl Accessor) -> Option<FormationIndex> {
         accessor.captured_fighter_index()
-            .and_then(|fi| {
-                if accessor.is_enemy_formation_at(&fi) &&
-                    !accessor.is_enemy_live_at(&FormationIndex(fi.0, fi.1 + 1))
-                {
-                    Some(fi)
-                } else {
-                    None
-                }
-            })
+            .filter(|&fi|
+                accessor.is_enemy_formation_at(&fi) &&
+                !accessor.is_enemy_live_at(&FormationIndex(fi.0, fi.1 + 1))
+            )
     }
 }

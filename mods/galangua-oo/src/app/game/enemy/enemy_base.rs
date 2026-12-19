@@ -168,7 +168,7 @@ impl EnemyBase {
         let shot_interval = 20 - shot_count * 2;
 
         if self.attack_frame_count <= shot_interval * shot_count &&
-            self.attack_frame_count % shot_interval == 0
+            self.attack_frame_count.is_multiple_of(shot_interval)
         {
             if shot_enable {
                 accessor.spawn_ene_shot(&info.pos);

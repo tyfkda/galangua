@@ -136,7 +136,7 @@ impl StageManager {
         }
 
         let new_state = match self.enemy_manager.alive_enemy_count {
-            n if n == 0               => StageState::Cleared,
+            0                         => StageState::Cleared,
             n if n <= RUSH_THRESHOLD  => StageState::Rush,
             _                         => self.stage_state,
         };

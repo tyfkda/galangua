@@ -197,7 +197,7 @@ impl<'a> AttackManagerAccessor for SysAttackManagerAccessor<'a> {
     fn is_enemy_formation_at(&self, formation_index: &FormationIndex) -> bool {
         self.0.query::<&Enemy>().iter()
             .find(|enemy| enemy.formation_index == *formation_index)
-            .map_or(false, |enemy| enemy.is_formation)
+            .is_some_and(|enemy| enemy.is_formation)
     }
 }
 

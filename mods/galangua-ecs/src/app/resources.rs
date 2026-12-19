@@ -294,7 +294,7 @@ impl GameInfo {
         let ext = if before < EXTEND_FIRST_SCORE {
             EXTEND_FIRST_SCORE
         } else {
-            (before + EXTEND_AFTER_SCORE - 1) / EXTEND_AFTER_SCORE * EXTEND_AFTER_SCORE
+            before.div_ceil(EXTEND_AFTER_SCORE) * EXTEND_AFTER_SCORE
         };
         if before + add >= ext {
             self.extend_ship(sound_queue);
@@ -327,7 +327,7 @@ impl GameInfo {
         }
 
         let new_state = match self.alive_enemy_count {
-            n if n == 0               => StageState::Cleared,
+            0                         => StageState::Cleared,
             n if n <= RUSH_THRESHOLD  => StageState::Rush,
             _                         => self.stage_state,
         };

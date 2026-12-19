@@ -15,7 +15,7 @@ impl SpriteSheet {
         if let Some(sprite_sheet) = SpriteSheet1::load(text) {
             let sprite_sheet = Rc::new(sprite_sheet);
             self.sprite_sheets.push(sprite_sheet.clone());
-            for (key, _sheet) in sprite_sheet.as_ref().sheets.iter() {
+            for key in sprite_sheet.as_ref().sheets.keys() {
                 self.sheet_map.insert(key.clone(), sprite_sheet.clone());
             }
             true
