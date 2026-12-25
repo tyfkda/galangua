@@ -141,16 +141,13 @@ pub fn crash_player(
     world: &World, commands: &mut CommandBuffer,
 ) -> bool {
     sound_queue.push_play_se(CH_BOMB, SE_BOMB_PLAYER);
-    if dual {
-        if let Some(dual) = player.dual.take() {
-            commands.despawn(dual);
+    if let Some(dual_entity) = player.dual.take() {
+        if !dual {
+            let dual_pos = world.get::<&Posture>(dual_entity).unwrap().0;
+            let mut posture = world.get::<&mut Posture>(entity).unwrap();
+            posture.0 = dual_pos;
         }
-        false
-    } else if let Some(dual) = player.dual.take() {
-        let dual_pos = world.get::<&Posture>(dual).unwrap().0;
-        commands.despawn(dual);
-        let mut posture = world.get::<&mut Posture>(entity).unwrap();
-        posture.0 = dual_pos;
+        commands.despawn(dual_entity);
         false
     } else {
         player.state = PlayerState::Dead;

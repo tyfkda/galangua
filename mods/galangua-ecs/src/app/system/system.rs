@@ -325,7 +325,11 @@ pub fn coll_check_player_enemy(
     commands: &mut CommandBuffer,
 ) {
     let mut colls: Vec<(Entity, Vec2I, bool, Entity)> = Vec::new();
+    let mut hit_enemies: Vec<Entity> = Vec::new();
     for (player_entity, player, player_pos, player_coll_rect) in world.query::<(Entity, &Player, &Posture, &CollRect)>().iter() {
+        if player.state == PlayerState::Dead {
+            continue;
+        }
         let player_poses = [
             Some(player_pos.0),
             player.dual.map(|dual| world.get::<&Posture>(dual).unwrap().0),
@@ -333,9 +337,13 @@ pub fn coll_check_player_enemy(
         for (i, pl_pos) in player_poses.iter().flatten().enumerate() {
             let player_collbox = pos_to_coll_box(pl_pos, player_coll_rect);
             for (enemy_entity, _enemy, enemy_pos, enemy_coll_rect) in world.query::<(Entity, &Enemy, &Posture, &CollRect)>().iter() {
+                if hit_enemies.contains(&enemy_entity) {
+                    continue;
+                }
                 let enemy_collbox = CollBox { top_left: &round_vec(&enemy_pos.0) + &enemy_coll_rect.offset, size: enemy_coll_rect.size };
                 if player_collbox.check_collision(&enemy_collbox) {
                     colls.push((player_entity, *pl_pos, i != 0, enemy_entity));
+                    hit_enemies.push(enemy_entity);
                     break;
                 }
             }
@@ -351,6 +359,9 @@ pub fn coll_check_player_enemy(
         create_player_explosion_effect(&pl_pos, commands);
 
         let mut player = world.get::<&mut Player>(player_entity).unwrap();
+        if player.state == PlayerState::Dead {
+            continue;
+        }
         set_damage_to_player(&mut player, dual, player_entity, game_info, star_manager, appearance_manager, attack_manager, sound_queue, world, commands);
     }
 }
@@ -378,7 +389,11 @@ pub fn coll_check_player_eneshot(
     commands: &mut CommandBuffer,
 ) {
     let mut colls: Vec<(Entity, Vec2I, bool)> = Vec::new();
+    let mut hit_shots: Vec<Entity> = Vec::new();
     for (player_entity, player, player_pos, player_coll_rect) in world.query::<(Entity, &Player, &Posture, &CollRect)>().iter() {
+        if player.state == PlayerState::Dead {
+            continue;
+        }
         let player_poses = [
             Some(player_pos.0),
             player.dual.map(|dual| world.get::<&Posture>(dual).unwrap().0),
@@ -386,9 +401,13 @@ pub fn coll_check_player_eneshot(
         for (i, pl_pos) in player_poses.iter().flatten().enumerate() {
             let player_collbox = pos_to_coll_box(pl_pos, player_coll_rect);
             for (eneshot_entity, _eneshot, eneshot_pos, eneshot_coll_rect) in world.query::<(Entity, &EneShot, &Posture, &CollRect)>().iter() {
+                if hit_shots.contains(&eneshot_entity) {
+                    continue;
+                }
                 let enemy_collbox = CollBox { top_left: &round_vec(&eneshot_pos.0) + &eneshot_coll_rect.offset, size: eneshot_coll_rect.size };
                 if player_collbox.check_collision(&enemy_collbox) {
                     colls.push((player_entity, *pl_pos, i != 0));
+                    hit_shots.push(eneshot_entity);
                     commands.despawn(eneshot_entity);
                     break;
                 }
@@ -397,9 +416,11 @@ pub fn coll_check_player_eneshot(
     }
 
     for (player_entity, pl_pos, dual) in colls {
-        create_player_explosion_effect(&pl_pos, commands);
-
         let mut player = world.get::<&mut Player>(player_entity).unwrap();
+        if player.state == PlayerState::Dead {
+            continue;
+        }
+        create_player_explosion_effect(&pl_pos, commands);
         set_damage_to_player(&mut player, dual, player_entity, game_info, star_manager, appearance_manager, attack_manager, sound_queue, world, commands);
     }
 }
